@@ -7,6 +7,7 @@ names the tool only.
 """
 
 import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ USER_AGENT = "job-scout/0.1"
 MIN_DELAY_SECONDS = 5.0
 MAX_JITTER_SECONDS = 3.0
 TIMEOUT_SECONDS = 30.0
+RETRY_BACKOFF_SECONDS = (15.0, 45.0)
+"""Wait before each retry of a transient failure; its length is the retry limit."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,8 @@ class HttpxPageFetcher:
             return FetchFailed(f"network error: {error}")
         finally:
             self._last_request_at = self._clock()
+        if "cf-mitigated" in response.headers:
+            return Blocked(f"HTTP {response.status_code}: Cloudflare challenge")
         if response.status_code in (403, 429):
             return Blocked(f"HTTP {response.status_code}")
         if response.status_code >= 500:
@@ -97,3 +102,50 @@ class HttpxPageFetcher:
         elapsed = self._clock() - self._last_request_at
         if elapsed < wanted:
             self._sleep(wanted - elapsed)
+
+
+# Markers of a Cloudflare challenge or block page. Every normal onlinejobs.ph page loads
+# Cloudflare's passive `/cdn-cgi/challenge-platform/` script, so that path is NOT a marker.
+_CAPTCHA_TITLE = re.compile(r"<title>\s*(Just a moment\.\.\.|Attention Required!)", re.IGNORECASE)
+_CAPTCHA_SCRIPT_MARKERS = ("window._cf_chl_opt", "challenges.cloudflare.com/turnstile")
+
+
+def looks_like_captcha(html: str) -> bool:
+    """True if `html` is a Cloudflare challenge or block page rather than real content."""
+    return bool(_CAPTCHA_TITLE.search(html)) or any(m in html for m in _CAPTCHA_SCRIPT_MARKERS)
+
+
+class CarefulPageFetcher:
+    """Wraps any `PageFetcher` so the Scrape Run backs off when the site objects
+    and survives flaky pages.
+
+    A captcha page served as a normal page becomes `Blocked`. `Blocked` is never
+    retried. `FetchFailed` is retried after each wait in `RETRY_BACKOFF_SECONDS`;
+    if every retry fails, the last `FetchFailed` is returned.
+    """
+
+    def __init__(
+        self,
+        inner: PageFetcher,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        backoff_seconds: tuple[float, ...] = RETRY_BACKOFF_SECONDS,
+    ) -> None:
+        self._inner = inner
+        self._sleep = sleep
+        self._backoff_seconds = backoff_seconds
+
+    def fetch(self, url: str) -> FetchResult:
+        result = self._fetch_once(url)
+        for wait in self._backoff_seconds:
+            if not isinstance(result, FetchFailed):
+                break
+            self._sleep(wait)
+            result = self._fetch_once(url)
+        return result
+
+    def _fetch_once(self, url: str) -> FetchResult:
+        result = self._inner.fetch(url)
+        if isinstance(result, Page) and looks_like_captcha(result.html):
+            return Blocked("captcha page")
+        return result

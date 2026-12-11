@@ -1,12 +1,13 @@
 """Scrape Run: the entry point that walks search pages and saves new Job Posts."""
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from job_scout.fetcher import Blocked, FetchFailed, PageFetcher
+from job_scout.fetcher import Blocked, CarefulPageFetcher, FetchFailed, PageFetcher
 from job_scout.onlinejobs import (
     RESULTS_PER_PAGE,
     SearchResult,
@@ -52,12 +53,16 @@ def run_scrape(
     session: Session,
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
 ) -> ScrapeRunSummary:
     """Run one Scrape Run for `keyword` and record it.
 
     Each new Job Post is committed as soon as it is saved, so posts saved before
     a stop stay saved. The Scrape Run record is always finished, whatever happens.
+    A timeout or 5xx is retried with backoff (`sleep` waits); a page that still
+    fails is skipped. A 403, 429 or captcha stops the run as `blocked`.
     """
+    fetcher = CarefulPageFetcher(fetcher, sleep=sleep)
     run = ScrapeRun(
         keyword=keyword,
         started_at=clock(),
