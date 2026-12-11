@@ -12,6 +12,10 @@ _Avoid_: Listing, job, posting
 The short summary of a **Job Post** shown on an onlinejobs.ph search page, linking to the full **Job Post**.
 _Avoid_: Card, listing
 
+**Scrape Run**:
+One pass over onlinejobs.ph search pages for a single keyword, saving any new **Job Posts** it finds and recording why it stopped.
+_Avoid_: Crawl, job, sync
+
 **Label**:
 The user's own hand-written answer for one **Job Post**: its extraction fields plus whether they would apply. Written before seeing any model output.
 _Avoid_: Ground truth, annotation

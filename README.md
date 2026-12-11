@@ -1,0 +1,147 @@
+# Job Scout
+
+Daily pipeline that saves onlinejobs.ph **Job Posts** (see `GLOSSARY.md`, `docs/adr/`).
+
+## Setup
+
+Needs [uv](https://docs.astral.sh/uv/) and Docker.
+
+```sh
+cp .env.example .env   # then fill in the values
+uv sync
+```
+
+### First-time setup (production)
+
+1. Clone the repo and `cp .env.example .env`.
+2. In `.env`, set `DATABASE_URL` to Supabase's **session pooler** URL
+   (Supabase dashboard, Connect, Session pooler; port 5432, user
+   `postgres.<project-ref>`, driver prefix `postgresql+psycopg://`), and
+   `BACKUP_DIR` to a cloud-synced folder.
+3. Run the migrations on local Postgres first, then on Supabase (see
+   [Migrations](#migrations)):
+   ```sh
+   docker compose up -d --wait db
+   DATABASE_URL=postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout uv run alembic upgrade head
+   DATABASE_URL='<Supabase session pooler URL>' uv run alembic upgrade head
+   ```
+4. Register the daily task (see [Daily schedule](#daily-schedule)).
+
+### Recovering on a new PC
+
+1. Install Docker Desktop and uv, clone the repo, and recreate `.env` as above
+   (same Supabase URL and backup folder).
+2. `docker compose up -d --wait db` and `docker compose build scraper`.
+3. If Supabase itself was lost, restore the newest dump in `BACKUP_DIR`
+   (see [Restore a dump](#restore-a-dump)).
+4. Register the daily task again.
+
+## Check (lint, types, tests)
+
+One command, works on Windows, macOS and Linux:
+
+```sh
+uv run scripts/check.py
+```
+
+It starts the local Postgres (`docker compose up -d --wait db`), then runs
+`ruff check`, `ruff format --check`, `pyright` (strict) and `pytest`.
+Tests use `TEST_DATABASE_URL` and never touch Supabase.
+
+To run several checkouts side by side, give each its own Compose project and
+host port, e.g. `COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433` (and point
+`TEST_DATABASE_URL` at that port).
+
+## Run a Scrape Run
+
+Against the database in `DATABASE_URL` (migrate it first, see below):
+
+```sh
+uv run python -m job_scout --keyword developer
+```
+
+After the run it backs up the database (see below), which needs `pg_dump` and
+`BACKUP_DIR`; without them the Job Posts are still saved, but the backup fails.
+The exit code is 1 if the run stopped `blocked` or `error`, or if the backup failed.
+
+Requests are at least 5 seconds apart plus random extra, with the User-Agent
+`job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
+fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).
+
+## Daily backup
+
+The daily run is the scraper container, which has `pg_dump` 17 (at least
+Supabase's major version; pg_dump refuses a newer server, so a mismatch shows up
+as a failed backup). It runs one Scrape Run, then writes
+`job-scout-<UTC time>.dump` (pg_dump custom format) into `BACKUP_DIR` from `.env`
+(a cloud-synced host folder), and deletes all but the 14 newest dumps. A failed
+backup is logged and exits 1; the Job Posts the run saved stay saved, and no old
+dump is deleted.
+
+```sh
+docker compose run --rm scraper --keyword developer
+```
+
+`DATABASE_URL` comes from `.env`, so inside the container it must not point at
+`localhost`.
+
+### Restore a dump
+
+Into an empty local Postgres (here a new database in the Compose `db`):
+
+```sh
+docker compose up -d --wait db
+docker compose exec -T db createdb -U job_scout restore_check
+docker compose exec -T db pg_restore -U job_scout --no-owner --no-privileges \
+  --exit-on-error --schema=public -d restore_check < path/to/job-scout-<time>.dump
+docker compose exec -T db psql -U job_scout -d restore_check -c "select count(*) from job_post"
+```
+
+`--schema=public` restores only our tables (Supabase dumps also hold Supabase's
+own schemas, which need its roles). Checked once against a local dump; drop the
+database afterwards with `dropdb -U job_scout restore_check`.
+
+## Daily schedule
+
+Windows Task Scheduler runs `scheduling/run-daily.ps1` once a day (09:00 local,
+or as soon as the PC is on after a missed start). The wrapper starts Docker
+Desktop if needed, runs `docker compose run --rm scraper --keyword developer`
+in the repo folder, and exits with the scraper's exit code, so a failed run
+shows a non-zero **Last Run Result** in the task's history. The task runs only
+while you are logged on (Docker Desktop needs your session).
+
+Register it from the repo folder in PowerShell (fills in the repo path):
+
+```powershell
+$xml = (Get-Content -Raw scheduling\job-scout-daily.xml).Replace('C:\path\to\job-scout', (Get-Location).Path)
+Register-ScheduledTask -TaskName 'Job Scout daily' -Xml $xml
+```
+
+Or by hand: replace every `C:\path\to\job-scout` in
+`scheduling/job-scout-daily.xml` with the repo folder, then Task Scheduler,
+Action, **Import Task...**, pick the file, OK.
+Test it with `Start-ScheduledTask -TaskName 'Job Scout daily'`; change the time
+on the task's Triggers tab.
+
+## Live structure check
+
+To find out quickly whether onlinejobs.ph changed its page structure, run by hand
+(not part of the test suite):
+
+```sh
+uv run scripts/check_live_structure.py --keyword developer
+```
+
+It fetches one real search page and the job page of its first result (two requests,
+5+ seconds apart, logged out), prints each field and whether it was found, and exits
+1 if any is missing. It writes nothing to the database and saves no page content.
+
+## Migrations
+
+Alembic reads `DATABASE_URL` from the environment (it does not read `.env` itself):
+
+```sh
+uv run alembic upgrade head
+```
+
+Try migrations on local Postgres before running them against Supabase.
