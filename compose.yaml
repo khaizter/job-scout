@@ -1,0 +1,24 @@
+# Project name and host port are overridable so several checkouts can run
+# their own database: COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433
+name: ${COMPOSE_PROJECT_NAME:-job-scout}
+
+services:
+  db:
+    # Local Postgres for development and tests only; real data lives in Supabase.
+    image: postgres:17
+    environment:
+      POSTGRES_USER: job_scout
+      POSTGRES_PASSWORD: job_scout
+      POSTGRES_DB: job_scout
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U job_scout -d job_scout"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  db-data:
