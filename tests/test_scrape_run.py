@@ -11,6 +11,7 @@ from job_scout.scrape_run import run_scrape
 from job_scout.storage import JobPost, ScrapeRun
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
+PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"
 
 
 def test_first_run_saves_every_job_post_on_the_first_search_page(session: Session) -> None:
@@ -24,6 +25,7 @@ def test_first_run_saves_every_job_post_on_the_first_search_page(session: Sessio
     fetcher = FakePageFetcher(
         {
             FIRST_SEARCH_PAGE: search_page([widget, gadget]),
+            PAST_THE_END: search_page([], total=2),
             widget.url: job_page(
                 FakeJob(
                     1234567,
@@ -64,19 +66,25 @@ def test_first_run_saves_every_job_post_on_the_first_search_page(session: Sessio
     assert run.keyword == "developer"
     assert run.finished_at is not None
     assert run.finished_at >= run.started_at
-    assert run.search_pages_fetched == 1
+    assert run.search_pages_fetched == 2
     assert run.job_posts_fetched == 2
     assert run.new_job_posts_saved == 2
     assert run.stop_reason == "caught_up"
     assert run.database_size_bytes is not None
     assert run.database_size_bytes > 0
-    assert fetcher.requested == [FIRST_SEARCH_PAGE, widget.url, gadget.url]
+    assert fetcher.requested == [FIRST_SEARCH_PAGE, widget.url, gadget.url, PAST_THE_END]
 
 
 def _scrape_one(session: Session, job: FakeJob, result: FakeResult | None = None) -> JobPost:
     """Run a Scrape Run whose only Search Result is `job`, and return the saved Job Post."""
     result = result or FakeResult(job.onlinejobs_id, job.title)
-    fetcher = FakePageFetcher({FIRST_SEARCH_PAGE: search_page([result]), result.url: job_page(job)})
+    fetcher = FakePageFetcher(
+        {
+            FIRST_SEARCH_PAGE: search_page([result]),
+            PAST_THE_END: search_page([], total=1),
+            result.url: job_page(job),
+        }
+    )
     run_scrape("developer", fetcher, session)
     return session.scalars(select(JobPost)).one()
 
