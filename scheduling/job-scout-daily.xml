@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Daily Job Scout run for Windows Task Scheduler (see README, "Daily schedule").
+  Replace every C:\path\to\job-scout with the folder you cloned the repo into
+  before importing, or register it with the PowerShell command in the README,
+  which does that for you. The task runs as whoever imports it.
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Job Scout: one Scrape Run for "developer", then a pg_dump backup (docker compose run --rm scraper).</Description>
+    <URI>\Job Scout daily</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T09:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <!-- Docker Desktop runs in the user's session, so run only while logged on. -->
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <!-- The first full run takes about 25 minutes; later runs a few. -->
+    <ExecutionTimeLimit>PT3H</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\path\to\job-scout\scheduling\run-daily.ps1"</Arguments>
+      <WorkingDirectory>C:\path\to\job-scout</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>

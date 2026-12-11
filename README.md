@@ -11,6 +11,31 @@ cp .env.example .env   # then fill in the values
 uv sync
 ```
 
+### First-time setup (production)
+
+1. Clone the repo and `cp .env.example .env`.
+2. In `.env`, set `DATABASE_URL` to Supabase's **session pooler** URL
+   (Supabase dashboard, Connect, Session pooler; port 5432, user
+   `postgres.<project-ref>`, driver prefix `postgresql+psycopg://`), and
+   `BACKUP_DIR` to a cloud-synced folder.
+3. Run the migrations on local Postgres first, then on Supabase (see
+   [Migrations](#migrations)):
+   ```sh
+   docker compose up -d --wait db
+   DATABASE_URL=postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout uv run alembic upgrade head
+   DATABASE_URL='<Supabase session pooler URL>' uv run alembic upgrade head
+   ```
+4. Register the daily task (see [Daily schedule](#daily-schedule)).
+
+### Recovering on a new PC
+
+1. Install Docker Desktop and uv, clone the repo, and recreate `.env` as above
+   (same Supabase URL and backup folder).
+2. `docker compose up -d --wait db` and `docker compose build scraper`.
+3. If Supabase itself was lost, restore the newest dump in `BACKUP_DIR`
+   (see [Restore a dump](#restore-a-dump)).
+4. Register the daily task again.
+
 ## Check (lint, types, tests)
 
 One command, works on Windows, macOS and Linux:
@@ -79,6 +104,28 @@ docker compose exec -T db psql -U job_scout -d restore_check -c "select count(*)
 `--schema=public` restores only our tables (Supabase dumps also hold Supabase's
 own schemas, which need its roles). Checked once against a local dump; drop the
 database afterwards with `dropdb -U job_scout restore_check`.
+
+## Daily schedule
+
+Windows Task Scheduler runs `scheduling/run-daily.ps1` once a day (09:00 local,
+or as soon as the PC is on after a missed start). The wrapper starts Docker
+Desktop if needed, runs `docker compose run --rm scraper --keyword developer`
+in the repo folder, and exits with the scraper's exit code, so a failed run
+shows a non-zero **Last Run Result** in the task's history. The task runs only
+while you are logged on (Docker Desktop needs your session).
+
+Register it from the repo folder in PowerShell (fills in the repo path):
+
+```powershell
+$xml = (Get-Content -Raw scheduling\job-scout-daily.xml).Replace('C:\path\to\job-scout', (Get-Location).Path)
+Register-ScheduledTask -TaskName 'Job Scout daily' -Xml $xml
+```
+
+Or by hand: replace every `C:\path\to\job-scout` in
+`scheduling/job-scout-daily.xml` with the repo folder, then Task Scheduler,
+Action, **Import Task...**, pick the file, OK.
+Test it with `Start-ScheduledTask -TaskName 'Job Scout daily'`; change the time
+on the task's Triggers tab.
 
 ## Live structure check
 
