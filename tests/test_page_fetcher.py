@@ -4,7 +4,7 @@ from itertools import pairwise
 
 import httpx
 
-from job_scout.fetcher import Blocked, HttpxPageFetcher, Page
+from job_scout.fetcher import Blocked, FetchFailed, FetchResult, HttpxPageFetcher, Page
 
 
 class FakeClock:
@@ -56,3 +56,25 @@ def test_429_is_reported_as_blocked() -> None:
     )
 
     assert isinstance(fetcher.fetch("https://www.onlinejobs.ph/a"), Blocked)
+
+
+def _fetch_once(response: httpx.Response) -> FetchResult:
+    fetcher = HttpxPageFetcher(
+        httpx.Client(transport=httpx.MockTransport(lambda _: response)),
+        sleep=lambda _: None,
+    )
+    return fetcher.fetch("https://www.onlinejobs.ph/a")
+
+
+def test_403_is_reported_as_blocked() -> None:
+    assert isinstance(_fetch_once(httpx.Response(403)), Blocked)
+
+
+def test_a_cloudflare_challenge_is_blocked_not_a_retryable_server_error() -> None:
+    challenge = httpx.Response(503, headers={"cf-mitigated": "challenge"}, text="")
+
+    assert isinstance(_fetch_once(challenge), Blocked)
+
+
+def test_a_plain_503_is_a_retryable_fetch_failure() -> None:
+    assert isinstance(_fetch_once(httpx.Response(503)), FetchFailed)

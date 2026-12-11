@@ -141,3 +141,17 @@ def _field_column(label: str, value: str) -> str:
     return f"""    <div class="col-lg-3 col-md-6 border-right"><dl class="row no-gutters"><dt class="col-auto"><img src="/images/icon.jpg" alt=""></dt>
       <dd class="col-auto"><h3 class="fs-12 mb-0">{label}</h3>
         <p class="fs-18"> {value} </p></dd></dl></div>"""
+
+
+def captcha_page() -> str:
+    """A Cloudflare challenge page, as Cloudflare documents it (never seen from onlinejobs.ph)."""
+    return """<!DOCTYPE html>
+<html lang="en-US"><head><title>Just a moment...</title></head><body>
+<div class="main-wrapper" role="main"><div class="main-content">
+  <h1 class="zone-name-title h1">www.onlinejobs.ph</h1>
+  <h2 class="h2">Verify you are human by completing the action below.</h2>
+</div></div>
+<script>(function(){window._cf_chl_opt={cvId: '3',cZone: 'www.onlinejobs.ph',cType: 'managed'};
+var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=x';}());</script>
+</body></html>
+"""

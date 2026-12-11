@@ -5,28 +5,41 @@ Usage: uv run python -m job_scout [--keyword developer]
 
 import argparse
 import sys
+from contextlib import ExitStack
 
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from job_scout.database import create_engine_from_env
-from job_scout.fetcher import HttpxPageFetcher
+from job_scout.fetcher import HttpxPageFetcher, PageFetcher
 from job_scout.scrape_run import run_scrape
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    fetcher: PageFetcher | None = None,
+    engine: Engine | None = None,
+) -> int:
+    """Run one Scrape Run; return 1 if it stopped `blocked` or `error`, else 0.
+
+    `fetcher` and `engine` default to the real site and DATABASE_URL; tests pass their own.
+    """
     parser = argparse.ArgumentParser(prog="job_scout", description=__doc__)
     parser.add_argument("--keyword", default="developer", help="search keyword")
     args = parser.parse_args(argv)
     keyword: str = args.keyword
 
-    engine = create_engine_from_env()
-    fetcher = HttpxPageFetcher()
-    try:
+    with ExitStack() as cleanup:
+        if engine is None:
+            engine = create_engine_from_env()
+            cleanup.callback(engine.dispose)
+        if fetcher is None:
+            real_fetcher = HttpxPageFetcher()
+            cleanup.callback(real_fetcher.close)
+            fetcher = real_fetcher
         with Session(engine) as session:
             summary = run_scrape(keyword, fetcher, session)
-    finally:
-        fetcher.close()
-        engine.dispose()
 
     print(
         f"Scrape Run {summary.scrape_run_id} ({summary.keyword!r}): {summary.stop_reason}; "
