@@ -20,5 +20,20 @@ services:
       timeout: 5s
       retries: 30
 
+  scraper:
+    # One Scrape Run, then a pg_dump into the backup folder. Not started by `up`:
+    #   docker compose run --rm scraper --keyword developer
+    build: .
+    profiles: ["scraper"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside the container the backup folder is always /backups; BACKUP_DIR in
+      # .env is the host folder mounted there.
+      BACKUP_DIR: /backups
+    volumes:
+      - "${BACKUP_DIR:-./backups}:/backups"
+
 volumes:
   db-data:

@@ -38,7 +38,9 @@ def test_a_429_mid_run_stops_as_blocked_keeps_saved_posts_and_exits_non_zero(
         }
     )
 
-    exit_code = main(["--keyword", "developer"], fetcher=fetcher, engine=migrated_engine)
+    exit_code = main(
+        ["--keyword", "developer", "--no-backup"], fetcher=fetcher, engine=migrated_engine
+    )
 
     assert exit_code != 0
     assert _saved_ids(session) == [FIRST.onlinejobs_id]
@@ -119,7 +121,9 @@ def test_an_unexpected_exception_records_error_with_detail_and_exits_non_zero(
         }
     )
 
-    exit_code = main(["--keyword", "developer"], fetcher=fetcher, engine=migrated_engine)
+    exit_code = main(
+        ["--keyword", "developer", "--no-backup"], fetcher=fetcher, engine=migrated_engine
+    )
 
     assert exit_code != 0
     assert _saved_ids(session) == [FIRST.onlinejobs_id]

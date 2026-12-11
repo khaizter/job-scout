@@ -1,0 +1,11 @@
+.env
+.env.*
+.venv
+.git
+.claude
+.agents
+backups
+*.dump
+**/__pycache__
+.pytest_cache
+.ruff_cache
