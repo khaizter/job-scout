@@ -6,6 +6,7 @@ Scrape Run and standalone scripts (e.g. a live structure check) can share them.
 
 import re
 from datetime import UTC, date, datetime
+from enum import StrEnum
 from urllib.parse import quote_plus, urljoin
 
 from bs4 import BeautifulSoup, Tag
@@ -16,7 +17,16 @@ SITE = "https://www.onlinejobs.ph"
 RESULTS_PER_PAGE = 30
 
 _ID_PATTERN = re.compile(r"-(\d+)$")
-_NO_VALUE = {"", "n/a", "negotiable"}
+_NOT_GIVEN = {"", "n/a", "negotiable"}
+
+
+class JobField(StrEnum):
+    """The h3 heading of a raw field on a job page, as `raw_job_fields` keys it."""
+
+    TYPE_OF_WORK = "TYPE OF WORK"
+    WAGE = "WAGE / SALARY"
+    HOURS_PER_WEEK = "HOURS PER WEEK"
+    DATE_UPDATED = "DATE UPDATED"
 
 
 class SearchResult(BaseModel):
@@ -59,11 +69,11 @@ def parse_search_page(html: str) -> list[SearchResult]:
     results_block = soup.select_one("div.results")
     if results_block is None:
         raise ParseError("search page has no div.results")
-    return [_parse_card(card) for card in results_block.select("div.jobpost-cat-box")]
+    return [_parse_search_result(box) for box in results_block.select("div.jobpost-cat-box")]
 
 
-def _parse_card(card: Tag) -> SearchResult:
-    link = card.find_parent("a")
+def _parse_search_result(box: Tag) -> SearchResult:
+    link = box.find_parent("a")
     href = link.get("href") if link is not None else None
     if not isinstance(href, str):
         raise ParseError("search result has no link")
@@ -71,12 +81,12 @@ def _parse_card(card: Tag) -> SearchResult:
     match = _ID_PATTERN.search(href.split("?")[0].rstrip("/"))
     if match is None:
         raise ParseError(f"no onlinejobs ID in {href!r}")
-    heading = card.select_one("h4")
+    heading = box.select_one("h4")
     if heading is None:
         raise ParseError(f"search result {href!r} has no title")
     for badge in heading.select("span.badge"):
         badge.decompose()
-    posted = card.select_one("p[data-temp-2]")
+    posted = box.select_one("p[data-temp-2]")
     posted_utc = posted.get("data-temp-2") if posted is not None else None
     return SearchResult(
         onlinejobs_id=int(match.group(1)),
@@ -102,27 +112,35 @@ def parse_job_page(html: str) -> JobPage:
     description = soup.select_one("#job-description")
     if description is None:
         raise ParseError("job page has no #job-description")
-    fields = _labeled_fields(soup)
-    updated = fields.get("DATE UPDATED")
+    fields = {
+        heading: text for heading, text in _raw_fields(soup).items() if not is_not_given(text)
+    }
+    updated = fields.get(JobField.DATE_UPDATED)
     return JobPage(
         description_markdown=_to_markdown(description),
-        type_of_work=fields.get("TYPE OF WORK"),
-        wage_text=fields.get("WAGE / SALARY"),
-        hours_per_week_text=fields.get("HOURS PER WEEK"),
+        type_of_work=fields.get(JobField.TYPE_OF_WORK),
+        wage_text=fields.get(JobField.WAGE),
+        hours_per_week_text=fields.get(JobField.HOURS_PER_WEEK),
         updated_at=_parse_site_date(updated) if updated is not None else None,
     )
 
 
-def _labeled_fields(soup: BeautifulSoup) -> dict[str, str]:
-    """Field values keyed by their h3 label, skipping empty, "N/A" and "Negotiable"."""
+def raw_job_fields(html: str) -> dict[str, str]:
+    """A job page's raw field text keyed by its upper-cased h3 heading (see `JobField`)."""
+    return _raw_fields(BeautifulSoup(html, "html.parser"))
+
+
+def is_not_given(text: str) -> bool:
+    """True for the raw field text the site shows instead of a value ("N/A", "Negotiable")."""
+    return text.lower() in _NOT_GIVEN
+
+
+def _raw_fields(soup: BeautifulSoup) -> dict[str, str]:
     fields: dict[str, str] = {}
-    for label in soup.select("div.job-post h3"):
-        value = label.find_next_sibling("p")
-        if value is None:
-            continue
-        text = value.get_text(" ", strip=True)
-        if text.lower() not in _NO_VALUE:
-            fields[label.get_text(" ", strip=True).upper()] = text
+    for heading in soup.select("div.job-post h3"):
+        value = heading.find_next_sibling("p")
+        if value is not None:
+            fields[heading.get_text(" ", strip=True).upper()] = value.get_text(" ", strip=True)
     return fields
 
 

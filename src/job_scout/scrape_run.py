@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from job_scout.fetcher import Blocked, CarefulPageFetcher, FetchFailed, PageFetcher
 from job_scout.onlinejobs import (
     RESULTS_PER_PAGE,
+    ParseError,
     SearchResult,
     parse_job_page,
     parse_search_page,
@@ -60,7 +61,9 @@ def run_scrape(
     Each new Job Post is committed as soon as it is saved, so posts saved before
     a stop stay saved. The Scrape Run record is always finished, whatever happens.
     A timeout or 5xx is retried with backoff (`sleep` waits); a page that still
-    fails is skipped. A 403, 429 or captcha stops the run as `blocked`.
+    fails, any other failed fetch, and a job page that does not parse are skipped,
+    and each skip is noted in `error_detail`. A 403, 429 or captcha stops the run
+    as `blocked`; a search page that does not parse stops it as `error`.
     """
     fetcher = CarefulPageFetcher(fetcher, sleep=sleep)
     run = ScrapeRun(
@@ -73,19 +76,21 @@ def run_scrape(
     session.add(run)
     session.commit()
 
+    walk = _SearchPageWalk(keyword, fetcher, session, run, clock)
     stop_reason: StopReason
     try:
-        stop_reason = _walk_search_pages(keyword, fetcher, session, run, clock)
+        stop_reason = walk.walk()
     except _Stop as stop:
         session.rollback()
         stop_reason = stop.reason
-        run.error_detail = stop.detail
+        walk.note(stop.detail)
     except Exception as error:
         session.rollback()
         stop_reason = "error"
-        run.error_detail = f"{type(error).__name__}: {error}"
+        walk.note(f"{type(error).__name__}: {error}")
 
     run.stop_reason = stop_reason
+    run.error_detail = walk.error_detail()
     run.finished_at = clock()
     run.database_size_bytes = database_size_bytes(session)
     session.commit()
@@ -100,79 +105,100 @@ def run_scrape(
     )
 
 
-def _walk_search_pages(
-    keyword: str,
-    fetcher: PageFetcher,
-    session: Session,
-    run: ScrapeRun,
-    clock: Callable[[], datetime],
-) -> StopReason:
-    """Walk the search pages from the newest until a stop rule says to stop."""
-    for page_number in range(SEARCH_PAGE_CAP):
-        offset = page_number * RESULTS_PER_PAGE
-        unseen = _scrape_search_page(keyword, offset, fetcher, session, run, clock)
-        if unseen == 0:
-            return "caught_up"  # Every Search Result already saved, or the pages ran out.
-    return "page_cap"
+class _SearchPageWalk:
+    """One Scrape Run's walk over the search pages: what it needs, and what it skipped."""
 
+    def __init__(
+        self,
+        keyword: str,
+        fetcher: PageFetcher,
+        session: Session,
+        run: ScrapeRun,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._keyword = keyword
+        self._fetcher = fetcher
+        self._session = session
+        self._run = run
+        self._clock = clock
+        self._notes: list[str] = []
 
-def _scrape_search_page(
-    keyword: str,
-    offset: int,
-    fetcher: PageFetcher,
-    session: Session,
-    run: ScrapeRun,
-    clock: Callable[[], datetime],
-) -> int:
-    """Fetch one search page, save its unseen Job Posts, and return how many were unseen."""
-    url = search_page_url(keyword, offset)
-    result = fetcher.fetch(url)
-    if isinstance(result, Blocked):
-        raise _Stop("blocked", f"{url}: {result.reason}")
-    if isinstance(result, FetchFailed):
-        raise _Stop("error", f"{url}: {result.reason}")
-    run.search_pages_fetched += 1
-    session.commit()
+    def note(self, detail: str | None) -> None:
+        """Record why a page was skipped or the run stopped, for `error_detail`."""
+        if detail:
+            self._notes.append(detail)
 
-    search_results = parse_search_page(result.html)
-    already_saved = saved_onlinejobs_ids(session, (r.onlinejobs_id for r in search_results))
-    unseen = 0
-    for search_result in search_results:
-        if search_result.onlinejobs_id not in already_saved:
-            unseen += 1
-            _save_job_post(search_result, fetcher, session, run, clock)
-            already_saved.add(search_result.onlinejobs_id)
-    return unseen
+    def error_detail(self) -> str | None:
+        return "; ".join(self._notes) or None
 
+    def walk(self) -> StopReason:
+        """Walk the search pages from the newest until a stop rule says to stop."""
+        for page_number in range(SEARCH_PAGE_CAP):
+            unseen = self._scrape_search_page(page_number * RESULTS_PER_PAGE)
+            if unseen == 0:
+                return "caught_up"  # Every Search Result already saved, or the pages ran out.
+        return "page_cap"
 
-def _save_job_post(
-    search_result: SearchResult,
-    fetcher: PageFetcher,
-    session: Session,
-    run: ScrapeRun,
-    clock: Callable[[], datetime],
-) -> None:
-    result = fetcher.fetch(search_result.url)
-    if isinstance(result, Blocked):
-        raise _Stop("blocked", f"{search_result.url}: {result.reason}")
-    if isinstance(result, FetchFailed):
-        return  # Transient failure: skip this Job Post; a later run will find it again.
-    run.job_posts_fetched += 1
-    job = parse_job_page(result.html)
-    session.add(
-        JobPost(
-            onlinejobs_id=search_result.onlinejobs_id,
-            url=search_result.url,
-            title=search_result.title,
-            posted_at=search_result.posted_at,
-            updated_at=job.updated_at,
-            type_of_work=job.type_of_work,
-            wage_text=job.wage_text,
-            hours_per_week_text=job.hours_per_week_text,
-            description_markdown=job.description_markdown,
-            scraped_at=clock(),
-            first_scrape_run_id=run.id,
+    def _fetch(self, url: str) -> str | None:
+        """The page's HTML, or None if it was skipped. Raises _Stop if the site blocked us."""
+        result = self._fetcher.fetch(url)
+        if isinstance(result, Blocked):
+            raise _Stop("blocked", f"{url}: {result.reason}")
+        if isinstance(result, FetchFailed):
+            self.note(f"skipped {url}: {result.reason}")
+            return None
+        return result.html
+
+    def _scrape_search_page(self, offset: int) -> int | None:
+        """Fetch one search page and save its unseen Job Posts.
+
+        Return how many were unseen, or None if the page was skipped (which says
+        nothing about whether the run has caught up).
+        """
+        html = self._fetch(search_page_url(self._keyword, offset))
+        if html is None:
+            return None
+        self._run.search_pages_fetched += 1
+        self._session.commit()
+
+        search_results = parse_search_page(html)
+        already_saved = saved_onlinejobs_ids(
+            self._session, (r.onlinejobs_id for r in search_results)
         )
-    )
-    run.new_job_posts_saved += 1
-    session.commit()
+        unseen = 0
+        for search_result in search_results:
+            if search_result.onlinejobs_id not in already_saved:
+                unseen += 1
+                self._save_job_post(search_result)
+                already_saved.add(search_result.onlinejobs_id)
+        return unseen
+
+    def _save_job_post(self, search_result: SearchResult) -> None:
+        html = self._fetch(search_result.url)
+        if html is None:
+            return  # Skipped; a later run will find this Job Post again.
+        self._run.job_posts_fetched += 1
+        self._session.commit()  # Counted even if the run stops before the post is saved.
+        try:
+            job_page = parse_job_page(html)
+        except ParseError as error:
+            # One odd job page doesn't kill the run; a search page that won't parse does.
+            self.note(f"skipped {search_result.url}: ParseError: {error}")
+            return
+        self._session.add(
+            JobPost(
+                onlinejobs_id=search_result.onlinejobs_id,
+                url=search_result.url,
+                title=search_result.title,
+                posted_at=search_result.posted_at,
+                updated_at=job_page.updated_at,
+                type_of_work=job_page.type_of_work,
+                wage_text=job_page.wage_text,
+                hours_per_week_text=job_page.hours_per_week_text,
+                description_markdown=job_page.description_markdown,
+                scraped_at=self._clock(),
+                first_scrape_run_id=self._run.id,
+            )
+        )
+        self._run.new_job_posts_saved += 1
+        self._session.commit()

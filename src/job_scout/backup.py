@@ -1,11 +1,10 @@
 """Daily backup: a dated `pg_dump` of the database into a cloud-synced folder (ADR 0003).
 
-Usage (backup only, no Scrape Run): uv run python -m job_scout.backup
+Run after every Scrape Run by `python -m job_scout`.
 """
 
 import os
 import subprocess
-import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,17 +84,3 @@ def backup_from_env() -> Path:
     if not folder:
         raise BackupFailed("BACKUP_DIR is not set; see .env.example")
     return backup_database(database_url(), Path(folder))
-
-
-def main() -> int:
-    try:
-        dump = backup_from_env()
-    except BackupFailed as error:
-        print(f"Backup FAILED: {error}", file=sys.stderr)
-        return 1
-    print(f"Backup written: {dump}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

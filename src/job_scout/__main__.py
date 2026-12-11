@@ -1,6 +1,6 @@
 """Command line: run one Scrape Run against the database in DATABASE_URL, then back it up.
 
-Usage: uv run python -m job_scout [--keyword developer] [--no-backup]
+Usage: uv run python -m job_scout [--keyword developer]
 """
 
 import argparse
@@ -16,6 +16,7 @@ from job_scout.backup import BackupFailed, backup_from_env
 from job_scout.database import create_engine_from_env
 from job_scout.fetcher import HttpxPageFetcher, PageFetcher
 from job_scout.scrape_run import run_scrape
+from job_scout.storage import is_failure
 
 
 def main(
@@ -34,7 +35,6 @@ def main(
     """
     parser = argparse.ArgumentParser(prog="job_scout", description=__doc__)
     parser.add_argument("--keyword", default="developer", help="search keyword")
-    parser.add_argument("--no-backup", action="store_true", help="skip the backup after the run")
     args = parser.parse_args(argv)
     keyword: str = args.keyword
 
@@ -56,10 +56,8 @@ def main(
     )
     if summary.error_detail:
         print(f"detail: {summary.error_detail}", file=sys.stderr)
-    run_failed = summary.stop_reason in ("blocked", "error")
+    run_failed = is_failure(summary.stop_reason)
 
-    if args.no_backup:
-        return 1 if run_failed else 0
     try:
         dump = backup()
     except BackupFailed as error:

@@ -1,5 +1,7 @@
 """How a Scrape Run backs off when the site objects and survives flaky pages."""
 
+from pathlib import Path
+
 from fakes import FakePageFetcher
 from onlinejobs_pages import FakeJob, FakeResult, captcha_page, job_page, search_page
 from sqlalchemy import Engine, select
@@ -22,6 +24,10 @@ def _job(result: FakeResult) -> str:
     return job_page(FakeJob(result.onlinejobs_id, result.title))
 
 
+def _no_backup() -> Path:
+    return Path("backup-not-taken.dump")
+
+
 def _saved_ids(session: Session) -> list[int]:
     return list(session.scalars(select(JobPost.onlinejobs_id).order_by(JobPost.onlinejobs_id)))
 
@@ -39,7 +45,7 @@ def test_a_429_mid_run_stops_as_blocked_keeps_saved_posts_and_exits_non_zero(
     )
 
     exit_code = main(
-        ["--keyword", "developer", "--no-backup"], fetcher=fetcher, engine=migrated_engine
+        ["--keyword", "developer"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup
     )
 
     assert exit_code != 0
@@ -110,24 +116,98 @@ def test_a_page_still_failing_past_the_retry_limit_is_skipped_and_the_run_contin
     assert sleeps[1] > sleeps[0]
 
 
+def test_a_job_page_that_does_not_parse_is_skipped_and_the_run_goes_on(
+    session: Session,
+) -> None:
+    fetcher = FakePageFetcher(
+        {
+            FIRST_SEARCH_PAGE: search_page([FIRST, SECOND, THIRD]),
+            FIRST.url: _job(FIRST),
+            SECOND.url: "<html><body>Not a job page at all</body></html>",
+            THIRD.url: _job(THIRD),
+            PAST_THE_END: search_page([]),
+        }
+    )
+
+    summary = run_scrape("developer", fetcher, session)
+
+    assert summary.stop_reason == "caught_up"
+    assert _saved_ids(session) == [FIRST.onlinejobs_id, THIRD.onlinejobs_id]
+    assert summary.job_posts_fetched == 3
+    assert summary.new_job_posts_saved == 2
+    assert summary.error_detail is not None
+    assert SECOND.url in summary.error_detail
+    assert "ParseError" in summary.error_detail
+
+
 def test_an_unexpected_exception_records_error_with_detail_and_exits_non_zero(
     session: Session, migrated_engine: Engine
 ) -> None:
     fetcher = FakePageFetcher(
         {
-            FIRST_SEARCH_PAGE: search_page([FIRST, SECOND]),
+            FIRST_SEARCH_PAGE: search_page([FIRST]),
             FIRST.url: _job(FIRST),
-            SECOND.url: "<html><body>Not a job page at all</body></html>",
+            PAST_THE_END: "<html><body>Not a search page at all</body></html>",
         }
     )
 
     exit_code = main(
-        ["--keyword", "developer", "--no-backup"], fetcher=fetcher, engine=migrated_engine
+        ["--keyword", "developer"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup
     )
 
     assert exit_code != 0
     assert _saved_ids(session) == [FIRST.onlinejobs_id]
     run = session.scalars(select(ScrapeRun)).one()
     assert run.stop_reason == "error"
+    assert run.job_posts_fetched == 1
     assert run.error_detail is not None
     assert "ParseError" in run.error_detail
+
+
+SECOND_SEARCH_PAGE = PAST_THE_END
+THIRD_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch/60?jobkeyword=developer"
+FOURTH_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch/90?jobkeyword=developer"
+
+
+def test_a_search_page_still_failing_past_the_retry_limit_is_skipped_and_the_walk_goes_on(
+    session: Session,
+) -> None:
+    fetcher = FakePageFetcher(
+        {
+            FIRST_SEARCH_PAGE: search_page([FIRST]),
+            FIRST.url: _job(FIRST),
+            SECOND_SEARCH_PAGE: FetchFailed("HTTP 503"),
+            THIRD_SEARCH_PAGE: search_page([SECOND]),
+            SECOND.url: _job(SECOND),
+            FOURTH_SEARCH_PAGE: search_page([]),
+        }
+    )
+
+    summary = run_scrape("developer", fetcher, session, sleep=lambda _: None)
+
+    assert summary.stop_reason == "caught_up"
+    assert _saved_ids(session) == [FIRST.onlinejobs_id, SECOND.onlinejobs_id]
+    assert fetcher.requested.count(SECOND_SEARCH_PAGE) == 3  # the first try and two retries
+    assert summary.search_pages_fetched == 3
+    assert summary.error_detail is not None
+    assert SECOND_SEARCH_PAGE in summary.error_detail
+    assert "503" in summary.error_detail
+
+
+def test_a_job_page_that_is_gone_is_skipped_without_retrying(session: Session) -> None:
+    sleeps: list[float] = []
+    fetcher = FakePageFetcher(
+        {
+            FIRST_SEARCH_PAGE: search_page([FIRST, SECOND]),
+            FIRST.url: FetchFailed("HTTP 404", retryable=False),
+            SECOND.url: _job(SECOND),
+            PAST_THE_END: search_page([]),
+        }
+    )
+
+    summary = run_scrape("developer", fetcher, session, sleep=sleeps.append)
+
+    assert summary.stop_reason == "caught_up"
+    assert _saved_ids(session) == [SECOND.onlinejobs_id]
+    assert fetcher.requested.count(FIRST.url) == 1
+    assert sleeps == []

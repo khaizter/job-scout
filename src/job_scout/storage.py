@@ -10,6 +10,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 type StopReason = Literal["caught_up", "blocked", "page_cap", "error"]
 
 
+def is_failure(stop_reason: StopReason) -> bool:
+    """A run that stopped `blocked` or `error` failed; `caught_up` and `page_cap` did not."""
+    return stop_reason in ("blocked", "error")
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -26,7 +31,7 @@ class ScrapeRun(Base):
     search_pages_fetched: Mapped[int] = mapped_column(Integer, default=0)
     job_posts_fetched: Mapped[int] = mapped_column(Integer, default=0)
     new_job_posts_saved: Mapped[int] = mapped_column(Integer, default=0)
-    stop_reason: Mapped[str | None] = mapped_column(String(16))
+    stop_reason: Mapped[StopReason | None] = mapped_column(String(16))
     error_detail: Mapped[str | None] = mapped_column(Text)
     database_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
 

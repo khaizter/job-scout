@@ -12,7 +12,7 @@ SITE = "https://www.onlinejobs.ph"
 
 @dataclass(frozen=True)
 class FakeResult:
-    """One Search Result card on a synthetic search page."""
+    """One Search Result on a synthetic search page."""
 
     onlinejobs_id: int
     title: str
@@ -33,14 +33,14 @@ class FakeResult:
 def search_page(results: list[FakeResult], total: int | None = None) -> str:
     """A search page holding the given Search Results (none means pages ran out)."""
     total = len(results) if total is None else total
-    cards = "\n".join(_card(result) for result in results)
+    search_results = "\n".join(_search_result(result) for result in results)
     return f"""<!DOCTYPE html>
 <html><head><title>Jobs - OnlineJobs.ph</title></head><body>
 <div class="col-md-9">
   <div class="results pt-0 pb-0 pl-0 pr-0 pr-md-3 pt-md-4">
     <div class="row"><div class="col-8"><p class="fs-12">
       Displaying {len(results)} out of {total}                  jobs                </p></div></div>
-{cards}
+{search_results}
   </div>
   <div class="oj-pagination text-center pl-0 pt-2"><nav aria-label="Page navigation">
     <ul class="pagination"><li class="page-item active page-link"><a>1</a></li></ul>
@@ -51,7 +51,7 @@ def search_page(results: list[FakeResult], total: int | None = None) -> str:
 """
 
 
-def _card(result: FakeResult) -> str:
+def _search_result(result: FakeResult) -> str:
     badge = '<span class="badge full-time mt-md-0">Full Time</span>'
     body = f"""<dl class="row fs-14 d-flex justify-content-between">
         <dt class="col">

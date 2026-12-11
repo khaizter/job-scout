@@ -5,14 +5,14 @@ import os
 from sqlalchemy import Engine, create_engine
 
 
-def database_url(variable: str = "DATABASE_URL") -> str:
-    """Return the SQLAlchemy URL stored in the given environment variable."""
-    url = os.environ.get(variable)
+def database_url() -> str:
+    """Return the SQLAlchemy URL in DATABASE_URL."""
+    url = os.environ.get("DATABASE_URL")
     if not url:
-        raise RuntimeError(f"{variable} is not set; see .env.example")
+        raise RuntimeError("DATABASE_URL is not set; see .env.example")
     return url
 
 
-def create_engine_from_env(variable: str = "DATABASE_URL") -> Engine:
-    """Create an engine for the database named by the given environment variable."""
-    return create_engine(database_url(variable))
+def create_engine_from_env() -> Engine:
+    """Create an engine for the database in DATABASE_URL."""
+    return create_engine(database_url())

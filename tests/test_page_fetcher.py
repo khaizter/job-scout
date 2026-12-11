@@ -76,5 +76,15 @@ def test_a_cloudflare_challenge_is_blocked_not_a_retryable_server_error() -> Non
     assert isinstance(_fetch_once(challenge), Blocked)
 
 
-def test_a_plain_503_is_a_retryable_fetch_failure() -> None:
-    assert isinstance(_fetch_once(httpx.Response(503)), FetchFailed)
+def test_a_404_is_a_fetch_failure_not_worth_retrying() -> None:
+    result = _fetch_once(httpx.Response(404))
+
+    assert isinstance(result, FetchFailed)
+    assert not result.retryable
+
+
+def test_a_plain_503_is_worth_retrying() -> None:
+    result = _fetch_once(httpx.Response(503))
+
+    assert isinstance(result, FetchFailed)
+    assert result.retryable
