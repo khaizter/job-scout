@@ -39,6 +39,19 @@ Requests are at least 5 seconds apart plus random extra, with the User-Agent
 `job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
 fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).
 
+## Live structure check
+
+To find out quickly whether onlinejobs.ph changed its page structure, run by hand
+(not part of the test suite):
+
+```sh
+uv run scripts/check_live_structure.py --keyword developer
+```
+
+It fetches one real search page and the job page of its first result (two requests,
+5+ seconds apart, logged out), prints each field and whether it was found, and exits
+1 if any is missing. It writes nothing to the database and saves no page content.
+
 ## Migrations
 
 Alembic reads `DATABASE_URL` from the environment (it does not read `.env` itself):
