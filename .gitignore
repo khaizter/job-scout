@@ -1,0 +1,28 @@
+# Secrets (Supabase DATABASE_URL, API keys)
+.env
+.env.*
+!.env.example
+
+# Personal data: resume, Labels, anything real (see handoff privacy rule)
+*.local.*
+
+# Database backups (pg_dump output)
+backups/
+*.dump
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
