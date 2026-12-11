@@ -71,8 +71,8 @@ fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).
 ## Daily backup
 
 The daily run is the scraper container, which has `pg_dump` 17 (at least
-Supabase's major version; pg_dump refuses a newer server, so a mismatch shows up
-as a failed backup). It runs one Scrape Run, then writes
+Supabase's major version, 17 as of 2026-12; pg_dump refuses a newer server, so a
+mismatch shows up as a failed backup: bump `PG_MAJOR` in the Dockerfile). It runs one Scrape Run, then writes
 `job-scout-<UTC time>.dump` (pg_dump custom format) into `BACKUP_DIR` from `.env`
 (a cloud-synced host folder), and deletes all but the 14 newest dumps. A failed
 backup is logged and exits 1; the Job Posts the run saved stay saved, and no old
