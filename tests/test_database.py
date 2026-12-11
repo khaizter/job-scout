@@ -1,10 +1,7 @@
-from sqlalchemy import text
-
-from job_scout.database import create_engine_from_env
+from sqlalchemy import Engine, text
 
 
-def test_connects_to_local_postgres() -> None:
-    engine = create_engine_from_env("TEST_DATABASE_URL")
-    with engine.connect() as connection:
+def test_connects_to_local_postgres(migrated_engine: Engine) -> None:
+    with migrated_engine.connect() as connection:
         version = connection.execute(text("SHOW server_version")).scalar_one()
     assert str(version).startswith("17")

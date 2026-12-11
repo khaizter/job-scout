@@ -83,13 +83,13 @@ def test_a_blocked_search_page_fails_without_requesting_a_job_page() -> None:
     ]
 
 
-def test_a_search_page_without_results_block_or_cards_fails() -> None:
+def test_a_search_page_without_results_block_or_search_results_fails() -> None:
     no_block = FakePageFetcher({FIRST_SEARCH_PAGE: "<html><body>changed</body></html>"})
-    no_cards = FakePageFetcher({FIRST_SEARCH_PAGE: search_page([])})
+    no_results = FakePageFetcher({FIRST_SEARCH_PAGE: search_page([])})
 
     assert not check_live_structure(no_block, keyword="developer").ok
-    assert not check_live_structure(no_cards, keyword="developer").ok
-    assert no_block.requested == no_cards.requested == [FIRST_SEARCH_PAGE]
+    assert not check_live_structure(no_results, keyword="developer").ok
+    assert no_block.requested == no_results.requested == [FIRST_SEARCH_PAGE]
 
 
 def test_a_job_page_without_job_section_fails() -> None:

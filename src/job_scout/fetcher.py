@@ -39,9 +39,14 @@ class Blocked:
 
 @dataclass(frozen=True)
 class FetchFailed:
-    """A transient failure (timeout, 5xx, network error). Worth retrying or skipping."""
+    """The page could not be fetched; the Scrape Run skips it.
+
+    A timeout, 5xx or network error is `retryable` (worth retrying with backoff);
+    any other unexpected status (e.g. 404) is not.
+    """
 
     reason: str
+    retryable: bool = True
 
 
 type FetchResult = Page | Blocked | FetchFailed
@@ -89,7 +94,7 @@ class HttpxPageFetcher:
         if response.status_code >= 500:
             return FetchFailed(f"HTTP {response.status_code}")
         if response.status_code != 200:
-            return FetchFailed(f"unexpected HTTP {response.status_code}")
+            return FetchFailed(f"unexpected HTTP {response.status_code}", retryable=False)
         return Page(html=response.text)
 
     def close(self) -> None:
@@ -120,8 +125,8 @@ class CarefulPageFetcher:
     and survives flaky pages.
 
     A captcha page served as a normal page becomes `Blocked`. `Blocked` is never
-    retried. `FetchFailed` is retried after each wait in `RETRY_BACKOFF_SECONDS`;
-    if every retry fails, the last `FetchFailed` is returned.
+    retried. A `retryable` `FetchFailed` is retried after each wait in
+    `RETRY_BACKOFF_SECONDS`; if every retry fails, the last `FetchFailed` is returned.
     """
 
     def __init__(
@@ -138,7 +143,7 @@ class CarefulPageFetcher:
     def fetch(self, url: str) -> FetchResult:
         result = self._fetch_once(url)
         for wait in self._backoff_seconds:
-            if not isinstance(result, FetchFailed):
+            if not (isinstance(result, FetchFailed) and result.retryable):
                 break
             self._sleep(wait)
             result = self._fetch_once(url)

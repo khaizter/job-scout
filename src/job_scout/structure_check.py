@@ -8,10 +8,16 @@ Saves nothing.
 from dataclasses import dataclass
 from typing import Literal
 
-from bs4 import BeautifulSoup
-
 from job_scout.fetcher import Blocked, FetchFailed, Page, PageFetcher
-from job_scout.onlinejobs import ParseError, parse_job_page, parse_search_page, search_page_url
+from job_scout.onlinejobs import (
+    JobField,
+    ParseError,
+    is_not_given,
+    parse_job_page,
+    parse_search_page,
+    raw_job_fields,
+    search_page_url,
+)
 
 type PageKind = Literal["search", "job"]
 
@@ -52,10 +58,10 @@ def check_live_structure(fetcher: PageFetcher, keyword: str = "developer") -> St
     except ParseError as error:
         return StructureReport([FieldCheck("search", "results block", False, str(error))])
     if not results:
-        return StructureReport([FieldCheck("search", "search result", False, "no result cards")])
+        return StructureReport([FieldCheck("search", "search result", False, "no Search Results")])
     first = results[0]
     checks = [
-        FieldCheck("search", "search result", True, f"{len(results)} cards"),
+        FieldCheck("search", "search result", True, f"{len(results)} Search Results"),
         FieldCheck("search", "onlinejobs ID", True, str(first.onlinejobs_id)),
         FieldCheck("search", "title", bool(first.title), first.title),
         FieldCheck("search", "posted at", first.posted_at is not None, str(first.posted_at)),
@@ -65,23 +71,25 @@ def check_live_structure(fetcher: PageFetcher, keyword: str = "developer") -> St
     if not isinstance(page, Page):
         return StructureReport([*checks, _page_failed("job", page)])
     try:
-        job = parse_job_page(page.html)
+        job_page = parse_job_page(page.html)
     except ParseError as error:
         return StructureReport([*checks, FieldCheck("job", "job section", False, str(error))])
-    raw = _raw_job_fields(page.html)
+    raw = raw_job_fields(page.html)
     return StructureReport(
         [
             *checks,
             FieldCheck(
                 "job",
                 "job section",
-                bool(job.description_markdown),
-                f"{len(job.description_markdown)} chars of Markdown",
+                bool(job_page.description_markdown),
+                f"{len(job_page.description_markdown)} chars of Markdown",
             ),
-            _job_field("type of work", "TYPE OF WORK", job.type_of_work, raw),
-            _job_field("wage", "WAGE / SALARY", job.wage_text, raw),
-            _job_field("hours per week", "HOURS PER WEEK", job.hours_per_week_text, raw),
-            _job_field("date updated", "DATE UPDATED", job.updated_at, raw),
+            _job_field("type of work", JobField.TYPE_OF_WORK, job_page.type_of_work, raw),
+            _job_field("wage", JobField.WAGE, job_page.wage_text, raw),
+            _job_field(
+                "hours per week", JobField.HOURS_PER_WEEK, job_page.hours_per_week_text, raw
+            ),
+            _job_field("date updated", JobField.DATE_UPDATED, job_page.updated_at, raw),
         ]
     )
 
@@ -90,25 +98,13 @@ def _page_failed(page: PageKind, result: Blocked | FetchFailed) -> FieldCheck:
     return FieldCheck(page, "page", False, f"{type(result).__name__}: {result.reason}")
 
 
-_NOT_GIVEN = {"", "n/a", "negotiable"}
-
-
-def _job_field(name: str, label: str, value: object, raw: dict[str, str]) -> FieldCheck:
+def _job_field(name: str, field: JobField, value: object, raw: dict[str, str]) -> FieldCheck:
     """Found if parsed; a field the site shows as "N/A" (or similar) also counts as found."""
     if value is not None:
         return FieldCheck("job", name, True, str(value))
-    if label not in raw:
-        return FieldCheck("job", name, False, f"no {label!r} field")
-    if raw[label].lower() in _NOT_GIVEN:
-        return FieldCheck("job", name, True, f"shown as not given ({raw[label]!r})")
-    return FieldCheck("job", name, False, f"could not parse {raw[label]!r}")
-
-
-def _raw_job_fields(html: str) -> dict[str, str]:
-    """Raw field text keyed by its h3 label, straight from the page."""
-    fields: dict[str, str] = {}
-    for label in BeautifulSoup(html, "html.parser").select("div.job-post h3"):
-        value = label.find_next_sibling("p")
-        if value is not None:
-            fields[label.get_text(" ", strip=True).upper()] = value.get_text(" ", strip=True)
-    return fields
+    text = raw.get(field)
+    if text is None:
+        return FieldCheck("job", name, False, f"no {field.value!r} field")
+    if is_not_given(text):
+        return FieldCheck("job", name, True, f"shown as not given ({text!r})")
+    return FieldCheck("job", name, False, f"could not parse {text!r}")

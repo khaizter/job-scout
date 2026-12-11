@@ -60,9 +60,9 @@ Against the database in `DATABASE_URL` (migrate it first, see below):
 uv run python -m job_scout --keyword developer
 ```
 
-After the run it backs up the database (see below); pass `--no-backup` to skip
-that, e.g. on a machine without `pg_dump`. The exit code is 1 if the run stopped
-`blocked` or `error`, or if the backup failed.
+After the run it backs up the database (see below), which needs `pg_dump` and
+`BACKUP_DIR`; without them the Job Posts are still saved, but the backup fails.
+The exit code is 1 if the run stopped `blocked` or `error`, or if the backup failed.
 
 Requests are at least 5 seconds apart plus random extra, with the User-Agent
 `job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
@@ -83,11 +83,7 @@ docker compose run --rm scraper --keyword developer
 ```
 
 `DATABASE_URL` comes from `.env`, so inside the container it must not point at
-`localhost`. Backup only, without a Scrape Run:
-
-```sh
-docker compose run --rm --entrypoint python scraper -m job_scout.backup
-```
+`localhost`.
 
 ### Restore a dump
 
