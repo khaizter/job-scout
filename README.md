@@ -27,6 +27,18 @@ To run several checkouts side by side, give each its own Compose project and
 host port, e.g. `COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433` (and point
 `TEST_DATABASE_URL` at that port).
 
+## Run a Scrape Run
+
+Against the database in `DATABASE_URL` (migrate it first, see below):
+
+```sh
+uv run python -m job_scout --keyword developer
+```
+
+Requests are at least 5 seconds apart plus random extra, with the User-Agent
+`job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
+fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).
+
 ## Migrations
 
 Alembic reads `DATABASE_URL` from the environment (it does not read `.env` itself):
