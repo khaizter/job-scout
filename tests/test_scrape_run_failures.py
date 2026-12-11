@@ -11,6 +11,7 @@ from job_scout.scrape_run import run_scrape
 from job_scout.storage import JobPost, ScrapeRun
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
+PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"
 
 FIRST = FakeResult(1111111, "First Developer")
 SECOND = FakeResult(2222222, "Second Developer")
@@ -72,6 +73,7 @@ def test_a_timeout_then_a_success_on_retry_saves_the_post(session: Session) -> N
         {
             FIRST_SEARCH_PAGE: search_page([FIRST]),
             FIRST.url: [FetchFailed("timeout"), _job(FIRST)],
+            PAST_THE_END: search_page([]),
         }
     )
 
@@ -93,6 +95,7 @@ def test_a_page_still_failing_past_the_retry_limit_is_skipped_and_the_run_contin
             FIRST_SEARCH_PAGE: search_page([FIRST, SECOND]),
             FIRST.url: [FetchFailed("timeout"), FetchFailed("HTTP 503"), FetchFailed("HTTP 502")],
             SECOND.url: _job(SECOND),
+            PAST_THE_END: search_page([]),
         }
     )
 

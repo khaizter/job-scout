@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session
 
 from job_scout.fetcher import Blocked, CarefulPageFetcher, FetchFailed, PageFetcher
-from job_scout.onlinejobs import SearchResult, parse_job_page, parse_search_page, search_page_url
+from job_scout.onlinejobs import (
+    RESULTS_PER_PAGE,
+    SearchResult,
+    parse_job_page,
+    parse_search_page,
+    search_page_url,
+)
 from job_scout.storage import (
     JobPost,
     ScrapeRun,
@@ -16,6 +22,9 @@ from job_scout.storage import (
     database_size_bytes,
     saved_onlinejobs_ids,
 )
+
+SEARCH_PAGE_CAP = 15
+"""A Scrape Run fetches at most this many search pages, then stops `page_cap`."""
 
 
 @dataclass(frozen=True)
@@ -66,8 +75,7 @@ def run_scrape(
 
     stop_reason: StopReason
     try:
-        _scrape_search_page(keyword, 0, fetcher, session, run, clock)
-        stop_reason = "caught_up"
+        stop_reason = _walk_search_pages(keyword, fetcher, session, run, clock)
     except _Stop as stop:
         session.rollback()
         stop_reason = stop.reason
@@ -92,6 +100,22 @@ def run_scrape(
     )
 
 
+def _walk_search_pages(
+    keyword: str,
+    fetcher: PageFetcher,
+    session: Session,
+    run: ScrapeRun,
+    clock: Callable[[], datetime],
+) -> StopReason:
+    """Walk the search pages from the newest until a stop rule says to stop."""
+    for page_number in range(SEARCH_PAGE_CAP):
+        offset = page_number * RESULTS_PER_PAGE
+        unseen = _scrape_search_page(keyword, offset, fetcher, session, run, clock)
+        if unseen == 0:
+            return "caught_up"  # Every Search Result already saved, or the pages ran out.
+    return "page_cap"
+
+
 def _scrape_search_page(
     keyword: str,
     offset: int,
@@ -99,8 +123,8 @@ def _scrape_search_page(
     session: Session,
     run: ScrapeRun,
     clock: Callable[[], datetime],
-) -> list[SearchResult]:
-    """Fetch one search page, save its unseen Job Posts, and return its Search Results."""
+) -> int:
+    """Fetch one search page, save its unseen Job Posts, and return how many were unseen."""
     url = search_page_url(keyword, offset)
     result = fetcher.fetch(url)
     if isinstance(result, Blocked):
@@ -112,11 +136,13 @@ def _scrape_search_page(
 
     search_results = parse_search_page(result.html)
     already_saved = saved_onlinejobs_ids(session, (r.onlinejobs_id for r in search_results))
+    unseen = 0
     for search_result in search_results:
         if search_result.onlinejobs_id not in already_saved:
+            unseen += 1
             _save_job_post(search_result, fetcher, session, run, clock)
             already_saved.add(search_result.onlinejobs_id)
-    return search_results
+    return unseen
 
 
 def _save_job_post(
