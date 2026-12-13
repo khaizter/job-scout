@@ -64,6 +64,28 @@ After the run it backs up the database (see below), which needs `pg_dump` and
 `BACKUP_DIR`; without them the Job Posts are still saved, but the backup fails.
 The exit code is 1 if the run stopped `blocked` or `error`, or if the backup failed.
 
+### Try a run by hand
+
+- `--pages N` walks at most the newest N search pages. The usual stop rules still
+  apply: a run that catches up earlier stops `caught_up`; one that reaches N stops
+  `page_cap`. The 15-page cap stays the outer limit, so N above 15 stops at 15.
+- `--dry-run` uses no database and makes no backup (`DATABASE_URL` and
+  `BACKUP_DIR` are not needed). Every Search Result counts as unseen, so each Job
+  Post on the walked pages has its job page fetched. It writes one JSON file,
+  `dry-runs/dry-run-<UTC start>-<keyword>.json` (gitignored, never commit it):
+  the run summary (the `scrape_run` fields except the id and database size) and
+  every Job Post with the `job_post` fields (except the ids). It needs `--pages`,
+  so a forgotten limit can't walk every page.
+
+```sh
+uv run python -m job_scout --keyword developer --dry-run --pages 1
+```
+
+A dry run is as polite as a real one (same delay, User-Agent, logged out) and a
+blocked response still stops it `blocked`; the file then holds what was fetched
+so far. The exit code is 1 if it stopped `blocked` or `error` or the file could
+not be written. The daily scheduled run uses neither option.
+
 Requests are at least 5 seconds apart plus random extra, with the User-Agent
 `job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
 fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).

@@ -10,6 +10,9 @@
 backups/
 *.dump
 
+# Dry-run output: scraped content, never committed (ADR 0002)
+dry-runs/
+
 # Python
 __pycache__/
 *.py[cod]
