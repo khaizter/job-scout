@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -25,6 +25,7 @@ from scraping.onlinejobs import (
     parse_search_page,
     search_page_url,
 )
+from storage import ScrapedJobPost
 from storage.models import (
     JobPost,
     ScrapeRun,
@@ -61,21 +62,6 @@ class ScrapeRunSummary:
     def failed(self) -> bool:
         """It stopped `blocked` or `error`, or it was a dry run that could not write its file."""
         return is_failure(self.stop_reason) or (self.dry_run and self.dry_run_file is None)
-
-
-class ScrapedJobPost(BaseModel):
-    """A Job Post as a Scrape Run scraped it: the fields `job_post` stores, minus its ids."""
-
-    onlinejobs_id: int
-    url: str
-    title: str
-    posted_at: datetime | None
-    updated_at: date | None
-    type_of_work: str | None
-    wage_text: str | None
-    hours_per_week_text: str | None
-    description_markdown: str
-    scraped_at: datetime
 
 
 class _Stop(Exception):
