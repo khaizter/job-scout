@@ -1,0 +1,48 @@
+# Runs the same checks as `uv run scripts/check.py`, as separate steps so a
+# failure is easy to find. No secrets: tests use the Compose `db` Postgres
+# (ADR 0003) and the fake page fetcher, never onlinejobs.ph (ADR 0002).
+# Making this check required on main is a repository setting (branch protection).
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Python (from .python-version)
+        run: uv python install
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked
+
+      - name: Start Postgres (Compose db service)
+        run: docker compose up -d --wait db
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check .
+
+      - name: Pyright (strict)
+        run: uv run --no-sync pyright
+
+      - name: Pytest
+        run: uv run --no-sync pytest
