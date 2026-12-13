@@ -1,13 +1,16 @@
 """Scrape Run: the entry point that walks search pages and saves new Job Posts.
 
-`run_scrape` saves into the database; `dry_run_scrape` walks the same way with no
-database and returns what it fetched.
+`run_scrape` saves into the database, or with `dry_run=True` walks the same way with no
+database and writes what it fetched to a JSON file instead.
 """
 
+import itertools
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -27,24 +30,37 @@ from job_scout.storage import (
     ScrapeRun,
     StopReason,
     database_size_bytes,
+    is_failure,
     saved_onlinejobs_ids,
 )
 
 SEARCH_PAGE_CAP = 15
 """A Scrape Run fetches at most this many search pages, then stops `page_cap`."""
 
+DRY_RUN_DIR = Path(__file__).resolve().parents[2] / "dry-runs"
+"""Where dry runs write their JSON files: a gitignored folder in the repo (ADR 0002)."""
+
 
 @dataclass(frozen=True)
 class ScrapeRunSummary:
     """What a finished Scrape Run recorded."""
 
-    scrape_run_id: int
+    scrape_run_id: int | None
+    """The `scrape_run` row's id; None for a dry run, which records nothing."""
     keyword: str
     stop_reason: StopReason
     search_pages_fetched: int
     job_posts_fetched: int
     new_job_posts_saved: int
     error_detail: str | None
+    dry_run: bool = False
+    dry_run_file: Path | None = None
+    """The JSON file a dry run wrote; None if it is not a dry run or the file failed."""
+
+    @property
+    def failed(self) -> bool:
+        """It stopped `blocked` or `error`, or it was a dry run that could not write its file."""
+        return is_failure(self.stop_reason) or (self.dry_run and self.dry_run_file is None)
 
 
 class ScrapedJobPost(BaseModel):
@@ -60,26 +76,6 @@ class ScrapedJobPost(BaseModel):
     hours_per_week_text: str | None
     description_markdown: str
     scraped_at: datetime
-
-
-class DryRunSummary(BaseModel):
-    """What a dry run would have recorded in `scrape_run` (no id, no database size)."""
-
-    keyword: str
-    started_at: datetime
-    finished_at: datetime
-    search_pages_fetched: int
-    job_posts_fetched: int
-    new_job_posts_saved: int
-    stop_reason: StopReason
-    error_detail: str | None
-
-
-class DryRun(BaseModel):
-    """A finished dry run: its summary and every Job Post it fetched and parsed."""
-
-    scrape_run: DryRunSummary
-    job_posts: list[ScrapedJobPost]
 
 
 class _Stop(Exception):
@@ -104,9 +100,11 @@ class _Store(Protocol):
 def run_scrape(
     keyword: str,
     fetcher: PageFetcher,
-    session: Session,
+    session: Session | None,
     *,
     page_limit: int = SEARCH_PAGE_CAP,
+    dry_run: bool = False,
+    dry_run_dir: Path = DRY_RUN_DIR,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
 ) -> ScrapeRunSummary:
@@ -121,7 +119,18 @@ def run_scrape(
     fails, any other failed fetch, and a job page that does not parse are skipped,
     and each skip is noted in `error_detail`. A 403, 429 or captcha stops the run
     as `blocked`; a search page that does not parse stops it as `error`.
+
+    With `dry_run`, `session` is not used (pass None): every Search Result counts as
+    unseen, so each Job Post on the walked pages has its job page fetched (once, even
+    if it shows on two pages), and instead of saving anything the run and its Job Posts
+    are written to one JSON file in `dry_run_dir`, even when it stopped `blocked`.
+    Fetching, retries and the stop rules are the same as a real run's.
     """
+    if dry_run:
+        return _dry_run(keyword, fetcher, page_limit, dry_run_dir, clock, sleep)
+    if session is None:
+        raise ValueError("a Scrape Run that is not a dry run needs a database session")
+
     run = ScrapeRun(
         keyword=keyword,
         started_at=clock(),
@@ -151,36 +160,89 @@ def run_scrape(
     )
 
 
-def dry_run_scrape(
+class _DryRunRecord(BaseModel):
+    """What a dry run would have recorded in `scrape_run` (no id, no database size)."""
+
+    keyword: str
+    started_at: datetime
+    finished_at: datetime
+    search_pages_fetched: int
+    job_posts_fetched: int
+    new_job_posts_saved: int
+    stop_reason: StopReason
+    error_detail: str | None
+
+
+class _DryRunFile(BaseModel):
+    """The JSON a dry run writes: its record and every Job Post it fetched and parsed."""
+
+    scrape_run: _DryRunRecord
+    job_posts: list[ScrapedJobPost]
+
+
+def _dry_run(
     keyword: str,
     fetcher: PageFetcher,
-    *,
     page_limit: int,
-    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-    sleep: Callable[[float], None] = time.sleep,
-) -> DryRun:
-    """Walk the search pages like `run_scrape`, with no database, and return what was fetched.
-
-    Every Search Result counts as unseen, so each Job Post on the walked pages has its
-    job page fetched (once, even if it shows on two pages). Fetching, retries and the
-    stop rules are the same as a real run's; a blocked run returns what it fetched so far.
-    """
+    folder: Path,
+    clock: Callable[[], datetime],
+    sleep: Callable[[float], None],
+) -> ScrapeRunSummary:
     started_at = clock()
     store = _InMemoryStore()
     stop_reason, error_detail = _walk(keyword, fetcher, store, page_limit, clock, sleep)
-    return DryRun(
-        scrape_run=DryRunSummary(
-            keyword=keyword,
-            started_at=started_at,
-            finished_at=clock(),
-            search_pages_fetched=store.search_pages_fetched,
-            job_posts_fetched=store.job_posts_fetched,
-            new_job_posts_saved=len(store.job_posts),
-            stop_reason=stop_reason,
-            error_detail=error_detail,
-        ),
-        job_posts=store.job_posts,
+    record = _DryRunRecord(
+        keyword=keyword,
+        started_at=started_at,
+        finished_at=clock(),
+        search_pages_fetched=store.search_pages_fetched,
+        job_posts_fetched=store.job_posts_fetched,
+        new_job_posts_saved=len(store.job_posts),
+        stop_reason=stop_reason,
+        error_detail=error_detail,
     )
+    written: Path | None
+    try:
+        written = _write_dry_run_file(
+            _DryRunFile(scrape_run=record, job_posts=store.job_posts), folder
+        )
+    except OSError as error:
+        written = None
+        error_detail = "; ".join(
+            filter(None, [error_detail, f"could not write the dry-run file: {error}"])
+        )
+    return ScrapeRunSummary(
+        scrape_run_id=None,
+        keyword=keyword,
+        stop_reason=stop_reason,
+        search_pages_fetched=record.search_pages_fetched,
+        job_posts_fetched=record.job_posts_fetched,
+        new_job_posts_saved=record.new_job_posts_saved,
+        error_detail=error_detail,
+        dry_run=True,
+        dry_run_file=written,
+    )
+
+
+def _write_dry_run_file(dry_run: _DryRunFile, folder: Path) -> Path:
+    """Write the dry run as `dry-run-<UTC start>-<keyword>.json` in `folder`.
+
+    Never overwrites: a second run in the same second gets a `-2` (and so on) suffix.
+    """
+    run = dry_run.scrape_run
+    keyword = re.sub(r"[^A-Za-z0-9_-]+", "-", run.keyword).strip("-") or "keyword"
+    stem = f"dry-run-{run.started_at:%Y%m%dT%H%M%SZ}-{keyword}"
+    folder.mkdir(parents=True, exist_ok=True)
+    content = dry_run.model_dump_json(indent=2) + "\n"
+    for attempt in itertools.count(1):
+        path = folder / (f"{stem}.json" if attempt == 1 else f"{stem}-{attempt}.json")
+        try:
+            with path.open("x", encoding="utf-8") as out:
+                out.write(content)
+        except FileExistsError:
+            continue
+        return path
+    raise AssertionError("unreachable")
 
 
 def _walk(

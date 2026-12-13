@@ -7,8 +7,6 @@ database and no backup, and writes what it fetched to a JSON file in dry-runs/.
 """
 
 import argparse
-import itertools
-import re
 import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -20,11 +18,7 @@ from sqlalchemy.orm import Session
 from job_scout.backup import BackupFailed, backup_from_env
 from job_scout.database import create_engine_from_env
 from job_scout.fetcher import HttpxPageFetcher, PageFetcher
-from job_scout.scrape_run import SEARCH_PAGE_CAP, DryRun, dry_run_scrape, run_scrape
-from job_scout.storage import StopReason, is_failure
-
-DRY_RUN_DIR = Path(__file__).resolve().parents[2] / "dry-runs"
-"""Where dry runs write their JSON files: a gitignored folder in the repo (ADR 0002)."""
+from job_scout.scrape_run import DRY_RUN_DIR, SEARCH_PAGE_CAP, run_scrape
 
 
 def main(
@@ -39,8 +33,8 @@ def main(
 
     Return 1 if the run stopped `blocked` or `error` or the backup failed, else 0.
     A failed backup never undoes the Job Posts the run saved.
-    With `--dry-run` there is no database and no backup; the run is written to a JSON
-    file in `dry_run_dir`, and failing to write it also returns 1.
+    With `--dry-run` there is no database and no backup; the run writes a JSON file
+    into `dry_run_dir`, and failing to write it also returns 1.
     `fetcher`, `engine`, `backup` and `dry_run_dir` default to the real site,
     DATABASE_URL, a pg_dump into BACKUP_DIR and dry-runs/ in the repo; tests pass their own.
     """
@@ -63,32 +57,33 @@ def main(
     args = parser.parse_args(argv)
     if args.dry_run and args.pages is None:
         parser.error("--dry-run needs --pages N, so a forgotten limit can't walk every page")
-    keyword: str = args.keyword
-    page_limit: int = SEARCH_PAGE_CAP if args.pages is None else args.pages
+    dry_run: bool = args.dry_run
 
-    if args.dry_run:
-        with _page_fetcher(fetcher) as live_fetcher:
-            dry_run = dry_run_scrape(keyword, live_fetcher, page_limit=page_limit)
-        return _report_dry_run(dry_run, dry_run_dir)
+    with (
+        _page_fetcher(fetcher) as live_fetcher,
+        _session(engine, needed=not dry_run) as session,
+    ):
+        summary = run_scrape(
+            args.keyword,
+            live_fetcher,
+            session,
+            page_limit=SEARCH_PAGE_CAP if args.pages is None else args.pages,
+            dry_run=dry_run,
+            dry_run_dir=dry_run_dir,
+        )
 
-    owned_engine = engine is None
-    engine = create_engine_from_env() if engine is None else engine
-    try:
-        with _page_fetcher(fetcher) as live_fetcher, Session(engine) as session:
-            summary = run_scrape(keyword, live_fetcher, session, page_limit=page_limit)
-    finally:
-        if owned_engine:
-            engine.dispose()
-
-    _print_run(
-        f"Scrape Run {summary.scrape_run_id} ({summary.keyword!r})",
-        summary.stop_reason,
-        summary.search_pages_fetched,
-        summary.job_posts_fetched,
-        f"{summary.new_job_posts_saved} new Job Posts",
-        summary.error_detail,
+    name = "Dry run" if dry_run else f"Scrape Run {summary.scrape_run_id}"
+    print(
+        f"{name} ({summary.keyword!r}): {summary.stop_reason}; "
+        f"{summary.search_pages_fetched} search pages, {summary.job_posts_fetched} job pages, "
+        f"{summary.new_job_posts_saved} new Job Posts"
     )
-    run_failed = is_failure(summary.stop_reason)
+    if summary.error_detail:
+        print(f"detail: {summary.error_detail}", file=sys.stderr)
+    if summary.dry_run_file is not None:
+        print(f"Dry run written: {summary.dry_run_file}")
+    if dry_run:
+        return 1 if summary.failed else 0
 
     try:
         dump = backup()
@@ -96,7 +91,7 @@ def main(
         print(f"Backup FAILED: {error}", file=sys.stderr)
         return 1
     print(f"Backup written: {dump}")
-    return 1 if run_failed else 0
+    return 1 if summary.failed else 0
 
 
 def _positive_int(text: str) -> int:
@@ -123,60 +118,19 @@ def _page_fetcher(fetcher: PageFetcher | None) -> Generator[PageFetcher]:
         real_fetcher.close()
 
 
-def _print_run(
-    name: str,
-    stop_reason: StopReason,
-    search_pages: int,
-    job_pages: int,
-    job_posts_kept: str,
-    error_detail: str | None,
-) -> None:
-    print(
-        f"{name}: {stop_reason}; {search_pages} search pages, {job_pages} job pages, "
-        f"{job_posts_kept}"
-    )
-    if error_detail:
-        print(f"detail: {error_detail}", file=sys.stderr)
-
-
-def _report_dry_run(dry_run: DryRun, folder: Path) -> int:
-    run = dry_run.scrape_run
-    _print_run(
-        f"Dry run ({run.keyword!r})",
-        run.stop_reason,
-        run.search_pages_fetched,
-        run.job_posts_fetched,
-        f"{len(dry_run.job_posts)} Job Posts",
-        run.error_detail,
-    )
+@contextmanager
+def _session(engine: Engine | None, *, needed: bool) -> Generator[Session | None]:
+    """A session on the given engine or DATABASE_URL's, or None (no connection) if not needed."""
+    if not needed:
+        yield None
+        return
+    owned_engine = create_engine_from_env() if engine is None else None
     try:
-        written = _write_dry_run(dry_run, folder)
-    except OSError as error:
-        print(f"Dry run file FAILED: {error}", file=sys.stderr)
-        return 1
-    print(f"Dry run written: {written}")
-    return 1 if is_failure(run.stop_reason) else 0
-
-
-def _write_dry_run(dry_run: DryRun, folder: Path) -> Path:
-    """Write the dry run as `dry-run-<UTC start>-<keyword>.json` in `folder`.
-
-    Never overwrites: a second run in the same second gets a `-2` (and so on) suffix.
-    """
-    run = dry_run.scrape_run
-    keyword = re.sub(r"[^A-Za-z0-9_-]+", "-", run.keyword).strip("-") or "keyword"
-    stem = f"dry-run-{run.started_at:%Y%m%dT%H%M%SZ}-{keyword}"
-    folder.mkdir(parents=True, exist_ok=True)
-    content = dry_run.model_dump_json(indent=2) + "\n"
-    for attempt in itertools.count(1):
-        path = folder / (f"{stem}.json" if attempt == 1 else f"{stem}-{attempt}.json")
-        try:
-            with path.open("x", encoding="utf-8") as out:
-                out.write(content)
-        except FileExistsError:
-            continue
-        return path
-    raise AssertionError("unreachable")
+        with Session(engine or owned_engine) as session:
+            yield session
+    finally:
+        if owned_engine is not None:
+            owned_engine.dispose()
 
 
 if __name__ == "__main__":

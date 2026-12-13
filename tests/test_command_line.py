@@ -12,8 +12,9 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import DRY_RUN_DIR, main
+from job_scout.__main__ import main
 from job_scout.fetcher import Blocked
+from job_scout.scrape_run import DRY_RUN_DIR
 from job_scout.storage import JobPost, ScrapeRun
 
 
