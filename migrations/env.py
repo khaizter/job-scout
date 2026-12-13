@@ -8,8 +8,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import Connection, MetaData
 
-from job_scout.database import create_engine_from_env, database_url
-from job_scout.storage import Base
+from storage.database import create_engine_from_env, database_url
+from storage.models import Base
 
 config = context.config
 

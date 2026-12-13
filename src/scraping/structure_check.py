@@ -8,8 +8,8 @@ Saves nothing.
 from dataclasses import dataclass
 from typing import Literal
 
-from job_scout.fetcher import Blocked, FetchFailed, Page, PageFetcher
-from job_scout.onlinejobs import (
+from scraping.fetcher import Blocked, FetchFailed, Page, PageFetcher
+from scraping.onlinejobs import (
     JobField,
     ParseError,
     is_not_given,

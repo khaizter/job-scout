@@ -57,7 +57,7 @@ host port, e.g. `COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433` (and point
 Against the database in `DATABASE_URL` (migrate it first, see below):
 
 ```sh
-uv run python -m job_scout --keyword developer
+uv run job-scout --keyword developer
 ```
 
 After the run it backs up the database (see below), which needs `pg_dump` and
@@ -78,7 +78,7 @@ The exit code is 1 if the run stopped `blocked` or `error`, or if the backup fai
   so a forgotten limit can't walk every page.
 
 ```sh
-uv run python -m job_scout --keyword developer --dry-run --pages 1
+uv run job-scout --keyword developer --dry-run --pages 1
 ```
 
 A dry run is as polite as a real one (same delay, User-Agent, logged out) and a

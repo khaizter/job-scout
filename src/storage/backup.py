@@ -1,6 +1,6 @@
 """Daily backup: a dated `pg_dump` of the database into a cloud-synced folder (ADR 0003).
 
-Run after every Scrape Run by `python -m job_scout`.
+Run after every Scrape Run by the `job-scout` command.
 """
 
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import make_url
 
-from job_scout.database import database_url
+from storage.database import database_url
 
 DUMPS_KEPT = 14
 """How many dumps the backup folder keeps; older ones are deleted."""

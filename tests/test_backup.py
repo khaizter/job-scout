@@ -14,9 +14,10 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import main
-from job_scout.backup import BackupFailed, backup_database
-from job_scout.storage import JobPost
+from scrape_run.command_line import main
+from storage import PostgresStore
+from storage.backup import BackupFailed, backup_database
+from storage.models import JobPost
 
 PG_DUMP_IN_DB_CONTAINER = ["docker", "compose", "exec", "-T", "-e", "PGPASSWORD", "db", "pg_dump"]
 DATABASE_URL_IN_DB_CONTAINER = "postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout"
@@ -110,16 +111,17 @@ def _one_post_site() -> FakePageFetcher:
     )
 
 
-def test_a_scrape_run_is_followed_by_a_backup(
-    session: Session, migrated_engine: Engine, tmp_path: Path
-) -> None:
+def test_a_scrape_run_is_followed_by_a_backup(session: Session, tmp_path: Path) -> None:
     def backup() -> Path:
         return backup_database(
             DATABASE_URL_IN_DB_CONTAINER, tmp_path, pg_dump=PG_DUMP_IN_DB_CONTAINER
         )
 
     exit_code = main(
-        ["--keyword", "developer"], fetcher=_one_post_site(), engine=migrated_engine, backup=backup
+        ["--keyword", "developer"],
+        fetcher=_one_post_site(),
+        store=PostgresStore(session),
+        backup=backup,
     )
 
     assert exit_code == 0
@@ -128,7 +130,6 @@ def test_a_scrape_run_is_followed_by_a_backup(
 
 def test_a_failed_backup_exits_non_zero_and_keeps_the_saved_job_posts(
     session: Session,
-    migrated_engine: Engine,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -140,7 +141,10 @@ def test_a_failed_backup_exits_non_zero_and_keeps_the_saved_job_posts(
         )
 
     exit_code = main(
-        ["--keyword", "developer"], fetcher=_one_post_site(), engine=migrated_engine, backup=backup
+        ["--keyword", "developer"],
+        fetcher=_one_post_site(),
+        store=PostgresStore(session),
+        backup=backup,
     )
 
     assert exit_code != 0

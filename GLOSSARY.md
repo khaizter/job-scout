@@ -12,9 +12,17 @@ _Avoid_: Listing, job, posting
 The short summary of a **Job Post** shown on an onlinejobs.ph search page, linking to the full **Job Post**.
 _Avoid_: Card, listing
 
+**Job page**:
+The onlinejobs.ph page of one **Job Post**, holding its full details. A **Scrape Run** fetches it after finding the **Job Post**'s **Search Result**.
+_Avoid_: Detail page, post page
+
 **Scrape Run**:
 One pass over onlinejobs.ph search pages for a single keyword, saving any new **Job Posts** it finds and recording why it stopped.
 _Avoid_: Crawl, job, sync
+
+**Dry run**:
+A **Scrape Run** tried by hand with `--dry-run --pages N`: it walks the site exactly like a real one but touches no database and makes no backup, writing what it fetched to one JSON file in `dry-runs/` instead. It counts every **Search Result** as unseen.
+_Avoid_: Test run, preview
 
 **Label**:
 The user's own hand-written answer for one **Job Post**: its extraction fields plus whether they would apply. Written before seeing any model output.

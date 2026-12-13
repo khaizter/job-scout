@@ -8,14 +8,16 @@ from typing import Any
 
 import pytest
 from fakes import FakePageFetcher
+from mock_db import MockDb
 from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
-from sqlalchemy import Engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import main
-from job_scout.fetcher import Blocked
-from job_scout.scrape_run import DRY_RUN_DIR
-from job_scout.storage import JobPost, ScrapeRun
+from scrape_run.command_line import main
+from scrape_run.dry_run import DRY_RUN_DIR
+from scraping.fetcher import Blocked
+from storage import RunOutcome
+from storage.models import JobPost, ScrapeRun
 
 
 def _search_url(offset: int) -> str:
@@ -48,24 +50,28 @@ def _no_backup() -> Path:
     return Path("backup-not-taken.dump")
 
 
-def test_pages_stops_with_page_cap_after_n_search_pages(
-    session: Session, migrated_engine: Engine
-) -> None:
-    fetcher = _site_with_full_pages(5)
+def _only_outcome(db: MockDb) -> RunOutcome:
+    """How the mock db's only Scrape Run ended."""
+    [run] = db.scrape_runs
+    assert run.outcome is not None
+    return run.outcome
 
-    exit_code = main(["--pages", "2"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup)
+
+def test_pages_stops_with_page_cap_after_n_search_pages() -> None:
+    fetcher = _site_with_full_pages(5)
+    db = MockDb()
+
+    exit_code = main(["--pages", "2"], fetcher=fetcher, store=db, backup=_no_backup)
 
     assert exit_code == 0
-    run = session.scalars(select(ScrapeRun)).one()
+    run = _only_outcome(db)
     assert run.stop_reason == "page_cap"
     assert run.search_pages_fetched == 2
     assert run.new_job_posts_saved == 60
     assert _search_url(60) not in fetcher.requested
 
 
-def test_pages_still_stops_caught_up_when_a_page_holds_nothing_unseen(
-    session: Session, migrated_engine: Engine
-) -> None:
+def test_pages_still_stops_caught_up_when_a_page_holds_nothing_unseen() -> None:
     results = _results(1000, 3)
     fetcher = FakePageFetcher(
         {
@@ -74,22 +80,24 @@ def test_pages_still_stops_caught_up_when_a_page_holds_nothing_unseen(
             **{r.url: job_page(FakeJob(r.onlinejobs_id, r.title)) for r in results},
         }
     )
+    db = MockDb()
 
-    exit_code = main(["--pages", "5"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup)
+    exit_code = main(["--pages", "5"], fetcher=fetcher, store=db, backup=_no_backup)
 
     assert exit_code == 0
-    run = session.scalars(select(ScrapeRun)).one()
+    run = _only_outcome(db)
     assert run.stop_reason == "caught_up"
     assert run.search_pages_fetched == 2
 
 
-def test_pages_above_15_still_stops_at_15(session: Session, migrated_engine: Engine) -> None:
+def test_pages_above_15_still_stops_at_15() -> None:
     fetcher = _site_with_full_pages(16)
+    db = MockDb()
 
-    exit_code = main(["--pages", "20"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup)
+    exit_code = main(["--pages", "20"], fetcher=fetcher, store=db, backup=_no_backup)
 
     assert exit_code == 0
-    run = session.scalars(select(ScrapeRun)).one()
+    run = _only_outcome(db)
     assert run.stop_reason == "page_cap"
     assert run.search_pages_fetched == 15
     assert _search_url(30 * 15) not in fetcher.requested
@@ -238,7 +246,7 @@ def test_the_dry_run_folder_is_inside_the_repo_and_gitignored() -> None:
     ignored = subprocess.run(
         ["git", "check-ignore", "--quiet", "--no-index", str(a_dry_run_file)], cwd=repo
     )
-    assert ignored.returncode == 0, "dry-runs/ must be gitignored (ADR 0002)"
+    assert ignored.returncode == 0, "dry-runs/ must be gitignored (scraped content)"
 
 
 def test_two_dry_runs_in_the_same_second_keep_both_files(tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from job_scout.fetcher import FetchResult, Page
+from scraping.fetcher import FetchResult, Page
 
 type FakeResponse = str | FetchResult
 """HTML (served as a `Page`) or a fetch result such as `Blocked` or `FetchFailed`."""
