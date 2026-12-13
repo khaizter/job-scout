@@ -54,14 +54,14 @@ host port, e.g. `COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433` (and point
 
 ## Tests
 
-Test folders mirror the source packages:
+Test folders mirror the source packages in `src/`, plus `scheduling/`:
 
 | Folder | Covers |
 | --- | --- |
-| `tests/scraping/` | parsers, page fetcher, Scraper, structure check |
-| `tests/storage/` | Postgres Store, store contract, database and migrations, backup |
-| `tests/scrape_run/` | the Scrape Run, pagination, failures, dry run, command line |
-| `tests/scheduling/` | the Task Scheduler definition |
+| `tests/scraping/` | the page fetcher, the structure check |
+| `tests/storage/` | the Postgres Store, the store contract, the migrated test database, backup |
+| `tests/scrape_run/` | the Scrape Run, pagination, failures, the command line and dry run |
+| `tests/scheduling/` | the Task Scheduler definition and its wrapper in `scheduling/` (not a source package) |
 | `tests/support/` | shared helpers, not tests: the fake page fetcher, the mock db, the synthetic onlinejobs.ph pages |
 
 **Where a test goes:** in the folder of the package whose interface it tests, going
@@ -72,7 +72,9 @@ needs, not by "unit" versus "integration". Import helpers as
 
 **The `db` marker.** Any test that uses the database fixtures (`migrated_engine` or
 `session`, directly or through another fixture) is marked `db` automatically by
-`tests/conftest.py`; never tag a test by hand. Markers are strict, so an unknown
+`tests/conftest.py`; never tag a test by hand. A fixture that asks for one at run
+time (`request.getfixturevalue`) names it as its param value, so the conftest still
+sees it (see `tests/storage/test_store_contract.py`). Markers are strict, so an unknown
 marker is an error.
 
 ```sh
@@ -91,15 +93,11 @@ test folder with a fake model.
 
 ## CI (GitHub Actions)
 
-`.github/workflows/check.yml` runs the same checks as `scripts/check.py`, in the
-same order, on every pull request and every push to `main`. Its single job,
-**Lint, types and tests**, runs on Ubuntu:
-
-1. installs uv and the Python version in `.python-version`;
-2. `uv sync --locked` (fails if `uv.lock` is out of date);
-3. `docker compose up -d --wait db` (the same Postgres as local development);
-4. `ruff check .`, `ruff format --check .`, `pyright`, then `pytest`, each its
-   own step so a failure is easy to find in the log.
+`.github/workflows/check.yml` runs the checks listed in `scripts/check.py`, in the
+same order, on every pull request and every push to `main`, after installing uv,
+Python and the locked dependencies (`uv sync --locked`). Its single job, **Lint,
+types and tests**, runs on Ubuntu, with each check as its own step so a failure is
+easy to find in the log.
 
 It has read-only permissions and uses no secrets: tests use the Compose
 Postgres through the default `TEST_DATABASE_URL`, never Supabase, and never
