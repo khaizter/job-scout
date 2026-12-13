@@ -2,12 +2,11 @@
 
 from datetime import UTC, date, datetime
 
-from fakes import FakePageFetcher
-from mock_db import DATABASE_SIZE_BYTES, MockDb
-from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
-
 from scrape_run.run import run_scrape
 from storage import ScrapedJobPost
+from tests.support.fakes import FakePageFetcher
+from tests.support.mock_db import DATABASE_SIZE_BYTES, MockDb
+from tests.support.onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"

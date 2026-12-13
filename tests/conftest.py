@@ -17,6 +17,16 @@ os.environ.setdefault(
 
 _ROOT = Path(__file__).resolve().parent.parent
 
+# Fixtures that need the local Postgres; a test using any of them is marked `db`.
+_DATABASE_FIXTURES = {"migrated_engine", "session"}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark `db` every test that uses a database fixture, directly or via another fixture."""
+    for item in items:
+        if _DATABASE_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.db)
+
 
 @pytest.fixture(scope="session")
 def migrated_engine() -> Iterator[Engine]:

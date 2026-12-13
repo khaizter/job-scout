@@ -9,8 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fakes import FakePageFetcher
-from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
@@ -18,6 +16,8 @@ from scrape_run.command_line import main
 from storage import PostgresStore
 from storage.backup import BackupFailed, backup_database
 from storage.models import JobPost
+from tests.support.fakes import FakePageFetcher
+from tests.support.onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 
 PG_DUMP_IN_DB_CONTAINER = ["docker", "compose", "exec", "-T", "-e", "PGPASSWORD", "db", "pg_dump"]
 DATABASE_URL_IN_DB_CONTAINER = "postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout"

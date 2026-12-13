@@ -52,6 +52,43 @@ To run several checkouts side by side, give each its own Compose project and
 host port, e.g. `COMPOSE_PROJECT_NAME=job-scout-b DB_PORT=55433` (and point
 `TEST_DATABASE_URL` at that port).
 
+## Tests
+
+Test folders mirror the source packages:
+
+| Folder | Covers |
+| --- | --- |
+| `tests/scraping/` | parsers, page fetcher, Scraper, structure check |
+| `tests/storage/` | Postgres Store, store contract, database and migrations, backup |
+| `tests/scrape_run/` | the Scrape Run, pagination, failures, dry run, command line |
+| `tests/scheduling/` | the Task Scheduler definition |
+| `tests/support/` | shared helpers, not tests: the fake page fetcher, the mock db, the synthetic onlinejobs.ph pages |
+
+**Where a test goes:** in the folder of the package whose interface it tests, going
+through that interface (not private helpers). Group by module and by what a test
+needs, not by "unit" versus "integration". Import helpers as
+`from tests.support.<module> import ...`. Shared fixtures (the database engine and
+`session`) live in `tests/conftest.py`, so every folder can use them.
+
+**The `db` marker.** Any test that uses the database fixtures (`migrated_engine` or
+`session`, directly or through another fixture) is marked `db` automatically by
+`tests/conftest.py`; never tag a test by hand. Markers are strict, so an unknown
+marker is an error.
+
+```sh
+uv run pytest -m "not db"   # fast: everything that needs no Postgres, Docker can be stopped
+uv run pytest -m db         # only the Postgres-backed tests (start the Compose db first)
+uv run pytest               # everything; this is what the check script runs
+```
+
+### Evals (future)
+
+Model evals will live in a top-level `evals/` folder, outside `tests/`, scored
+against the Eval Set and its Labels by their own runner. pytest doesn't collect
+them and they don't run on PRs: they cost money, aren't deterministic and give
+scores rather than pass/fail. Code around a model is still tested in its package's
+test folder with a fake model.
+
 ## Run a Scrape Run
 
 Against the database in `DATABASE_URL` (migrate it first, see below):
@@ -88,7 +125,7 @@ not be written. The daily scheduled run uses neither option.
 
 Requests are at least 5 seconds apart plus random extra, with the User-Agent
 `job-scout/0.1`. Tests never touch the network: they drive `run_scrape` with a
-fake page fetcher and synthetic pages (`tests/onlinejobs_pages.py`).
+fake page fetcher and synthetic pages (`tests/support/onlinejobs_pages.py`).
 
 ## Daily backup
 
