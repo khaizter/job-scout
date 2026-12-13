@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from job_scout.__main__ import DRY_RUN_DIR, main
 from job_scout.fetcher import Blocked
-from job_scout.storage import ScrapeRun
+from job_scout.storage import JobPost, ScrapeRun
 
 
 def _search_url(offset: int) -> str:
@@ -129,7 +129,7 @@ def _read_only_dry_run_file(folder: Path) -> dict[str, Any]:
 
 
 def test_dry_run_writes_the_run_and_every_job_post_to_one_json_file_without_a_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session: Session
 ) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     fetcher = FakePageFetcher(
@@ -182,6 +182,8 @@ def test_dry_run_writes_the_run_and_every_job_post_to_one_json_file_without_a_da
     assert widget["description_markdown"] == "We build made-up widgets."
     assert datetime.fromisoformat(widget["scraped_at"]) >= datetime.fromisoformat(run["started_at"])
     assert gadget["onlinejobs_id"] == 7654321
+    assert session.scalars(select(ScrapeRun)).all() == []
+    assert session.scalars(select(JobPost)).all() == []
 
 
 def test_a_blocked_dry_run_writes_what_it_fetched_so_far_and_exits_non_zero(
@@ -236,3 +238,18 @@ def test_the_dry_run_folder_is_inside_the_repo_and_gitignored() -> None:
         ["git", "check-ignore", "--quiet", "--no-index", str(a_dry_run_file)], cwd=repo
     )
     assert ignored.returncode == 0, "dry-runs/ must be gitignored (ADR 0002)"
+
+
+def test_two_dry_runs_in_the_same_second_keep_both_files(tmp_path: Path) -> None:
+    def an_empty_site() -> FakePageFetcher:
+        return FakePageFetcher({_search_url(0): search_page([])})
+
+    for _ in range(2):
+        main(
+            ["--dry-run", "--pages", "1"],
+            fetcher=an_empty_site(),
+            backup=_backup_must_not_run,
+            dry_run_dir=tmp_path,
+        )
+
+    assert len(list(tmp_path.glob("*.json"))) == 2

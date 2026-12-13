@@ -7,6 +7,7 @@ database and no backup, and writes what it fetched to a JSON file in dry-runs/.
 """
 
 import argparse
+import itertools
 import re
 import sys
 from collections.abc import Callable, Generator
@@ -99,12 +100,13 @@ def main(
 
 
 def _positive_int(text: str) -> int:
+    problem = f"must be a whole number of pages, 1 or more: {text!r}"
     try:
         value = int(text)
     except ValueError:
-        value = 0
+        raise argparse.ArgumentTypeError(problem) from None
     if value < 1:
-        raise argparse.ArgumentTypeError(f"must be a whole number of pages, 1 or more: {text!r}")
+        raise argparse.ArgumentTypeError(problem)
     return value
 
 
@@ -126,10 +128,13 @@ def _print_run(
     stop_reason: StopReason,
     search_pages: int,
     job_pages: int,
-    saved: str,
+    job_posts_kept: str,
     error_detail: str | None,
 ) -> None:
-    print(f"{name}: {stop_reason}; {search_pages} search pages, {job_pages} job pages, {saved}")
+    print(
+        f"{name}: {stop_reason}; {search_pages} search pages, {job_pages} job pages, "
+        f"{job_posts_kept}"
+    )
     if error_detail:
         print(f"detail: {error_detail}", file=sys.stderr)
 
@@ -154,13 +159,24 @@ def _report_dry_run(dry_run: DryRun, folder: Path) -> int:
 
 
 def _write_dry_run(dry_run: DryRun, folder: Path) -> Path:
-    """Write the dry run as `dry-run-<UTC start>-<keyword>.json` in `folder`."""
+    """Write the dry run as `dry-run-<UTC start>-<keyword>.json` in `folder`.
+
+    Never overwrites: a second run in the same second gets a `-2` (and so on) suffix.
+    """
     run = dry_run.scrape_run
     keyword = re.sub(r"[^A-Za-z0-9_-]+", "-", run.keyword).strip("-") or "keyword"
+    stem = f"dry-run-{run.started_at:%Y%m%dT%H%M%SZ}-{keyword}"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"dry-run-{run.started_at:%Y%m%dT%H%M%SZ}-{keyword}.json"
-    path.write_text(dry_run.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    return path
+    content = dry_run.model_dump_json(indent=2) + "\n"
+    for attempt in itertools.count(1):
+        path = folder / (f"{stem}.json" if attempt == 1 else f"{stem}-{attempt}.json")
+        try:
+            with path.open("x", encoding="utf-8") as out:
+                out.write(content)
+        except FileExistsError:
+            continue
+        return path
+    raise AssertionError("unreachable")
 
 
 if __name__ == "__main__":
