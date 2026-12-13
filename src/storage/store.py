@@ -6,13 +6,12 @@ session, a commit or a rollback.
 
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel
-from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from storage.database import create_engine_from_env
@@ -42,26 +41,47 @@ class ScrapedJobPost(BaseModel):
 
 @dataclass(frozen=True)
 class RunOutcome:
-    """How a Scrape Run ended: why it stopped, what it counted, and when."""
+    """How a Scrape Run went: why it stopped, what it counted, and when it started and finished."""
 
     stop_reason: StopReason
     search_pages_fetched: int
     job_posts_fetched: int
     new_job_posts_saved: int
     error_detail: str | None
+    started_at: datetime
     finished_at: datetime
 
 
 @dataclass(frozen=True)
-class RunRecorded:
-    """Where a finished Scrape Run was recorded."""
+class RecordedInDatabase:
+    """The finished Scrape Run is the `scrape_run` row with this id."""
 
-    scrape_run_id: int | None = None
-    """The `scrape_run` row's id, if it was recorded in the database."""
-    file: Path | None = None
-    """The file it was written to, if it was recorded in a file (a dry run)."""
-    failure: str | None = None
-    """Why it could not be recorded, if it could not; the run then counts as failed."""
+    scrape_run_id: int
+
+
+@dataclass(frozen=True)
+class RecordedInFile:
+    """The finished Scrape Run was written to this file (a dry run)."""
+
+    path: Path
+
+
+@dataclass(frozen=True)
+class NotRecorded:
+    """The finished Scrape Run could not be recorded; the run then counts as failed."""
+
+    reason: str
+
+
+type RunRecorded = RecordedInDatabase | RecordedInFile | NotRecorded
+"""Where a finished Scrape Run was recorded, or why it could not be."""
+
+
+def started[T](run: T | None) -> T:
+    """The run a Store adapter started, or an error if `start_run` was not called first."""
+    if run is None:
+        raise RuntimeError("start_run first")
+    return run
 
 
 class Store(Protocol):
@@ -72,7 +92,7 @@ class Store(Protocol):
     """
 
     def start_run(self, keyword: str, started_at: datetime) -> None:
-        """Begin recording a Scrape Run for `keyword`."""
+        """Begin recording a Scrape Run for `keyword`, started at `started_at`."""
         ...
 
     def already_saved(self, onlinejobs_ids: Iterable[int]) -> set[int]:
@@ -84,7 +104,7 @@ class Store(Protocol):
         ...
 
     def finish_run(self, outcome: RunOutcome) -> RunRecorded:
-        """Record how the run ended, after dropping anything not yet kept."""
+        """Record how the run went (`outcome`), after dropping anything not yet kept."""
         ...
 
 
@@ -110,7 +130,7 @@ class PostgresStore:
         return saved_onlinejobs_ids(self._session, onlinejobs_ids)
 
     def save(self, post: ScrapedJobPost) -> None:
-        run = self._started()
+        run = started(self._run)
         self._session.add(JobPost(**post.model_dump(), first_scrape_run_id=run.id))
         try:
             self._session.commit()
@@ -119,31 +139,21 @@ class PostgresStore:
             raise
 
     def finish_run(self, outcome: RunOutcome) -> RunRecorded:
-        run = self._started()
+        run = started(self._run)
         self._session.rollback()
-        run.stop_reason = outcome.stop_reason
-        run.search_pages_fetched = outcome.search_pages_fetched
-        run.job_posts_fetched = outcome.job_posts_fetched
-        run.new_job_posts_saved = outcome.new_job_posts_saved
-        run.error_detail = outcome.error_detail
-        run.finished_at = outcome.finished_at
+        for column, value in asdict(outcome).items():  # RunOutcome's fields are columns.
+            setattr(run, column, value)
         run.database_size_bytes = database_size_bytes(self._session)
         self._session.commit()
-        return RunRecorded(scrape_run_id=run.id)
-
-    def _started(self) -> ScrapeRun:
-        if self._run is None:
-            raise RuntimeError("start_run first")
-        return self._run
+        return RecordedInDatabase(run.id)
 
 
 @contextmanager
-def open_postgres_store(engine: Engine | None = None) -> Generator[PostgresStore]:
-    """A PostgresStore on `engine`, or on DATABASE_URL's database; closed afterwards."""
-    owned_engine = create_engine_from_env() if engine is None else None
+def open_postgres_store() -> Generator[PostgresStore]:
+    """A PostgresStore on DATABASE_URL's database; closed afterwards."""
+    engine = create_engine_from_env()
     try:
-        with Session(engine or owned_engine) as session:
+        with Session(engine) as session:
             yield PostgresStore(session)
     finally:
-        if owned_engine is not None:
-            owned_engine.dispose()
+        engine.dispose()

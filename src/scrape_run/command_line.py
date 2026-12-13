@@ -12,8 +12,6 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine
-
 from scrape_run.dry_run import DRY_RUN_DIR, DryRunStore
 from scrape_run.run import SEARCH_PAGE_CAP, run_scrape
 from scraping.fetcher import HttpxPageFetcher, PageFetcher
@@ -25,7 +23,6 @@ def main(
     argv: list[str] | None = None,
     *,
     fetcher: PageFetcher | None = None,
-    engine: Engine | None = None,
     store: Store | None = None,
     backup: Callable[[], Path] = backup_from_env,
     dry_run_dir: Path = DRY_RUN_DIR,
@@ -36,10 +33,10 @@ def main(
     A failed backup never undoes the Job Posts the run saved.
     With `--dry-run` there is no database and no backup; the run writes a JSON file
     into `dry_run_dir`, and failing to write it also returns 1.
-    A real run records into `store`, by default Postgres over `engine` (or DATABASE_URL's);
+    A real run records into `store`, by default the Postgres Store on DATABASE_URL;
     a dry run records into the dry-run Store instead.
-    `fetcher`, `engine`, `backup` and `dry_run_dir` default to the real site,
-    DATABASE_URL, a pg_dump into BACKUP_DIR and dry-runs/ in the repo; tests pass their own.
+    `fetcher`, `store`, `backup` and `dry_run_dir` default to the real site, DATABASE_URL,
+    a pg_dump into BACKUP_DIR and dry-runs/ in the repo; tests pass their own.
     """
     parser = argparse.ArgumentParser(prog="job-scout", description=__doc__)
     parser.add_argument("--keyword", default="developer", help="search keyword")
@@ -64,7 +61,7 @@ def main(
 
     with (
         _page_fetcher(fetcher) as live_fetcher,
-        _store(store, engine, dry_run=dry_run, dry_run_dir=dry_run_dir) as run_store,
+        _store(store, dry_run=dry_run, dry_run_dir=dry_run_dir) as run_store,
     ):
         summary = run_scrape(
             args.keyword,
@@ -73,26 +70,30 @@ def main(
             page_limit=SEARCH_PAGE_CAP if args.pages is None else args.pages,
         )
 
+    outcome = summary.outcome
     name = "Dry run" if dry_run else f"Scrape Run {summary.scrape_run_id}"
     print(
-        f"{name} ({summary.keyword!r}): {summary.stop_reason}; "
-        f"{summary.search_pages_fetched} search pages, {summary.job_posts_fetched} job pages, "
-        f"{summary.new_job_posts_saved} new Job Posts"
+        f"{name} ({summary.keyword!r}): {outcome.stop_reason}; "
+        f"{outcome.search_pages_fetched} search pages, {outcome.job_posts_fetched} job pages, "
+        f"{outcome.new_job_posts_saved} new Job Posts"
     )
     if summary.error_detail:
         print(f"detail: {summary.error_detail}", file=sys.stderr)
     if summary.dry_run_file is not None:
         print(f"Dry run written: {summary.dry_run_file}")
-    if dry_run:
-        return 1 if summary.failed else 0
+    backed_up = dry_run or _back_up(backup)
+    return 1 if summary.failed or not backed_up else 0
 
+
+def _back_up(backup: Callable[[], Path]) -> bool:
+    """Run the backup and report it; False if it failed."""
     try:
         dump = backup()
     except BackupFailed as error:
         print(f"Backup FAILED: {error}", file=sys.stderr)
-        return 1
+        return False
     print(f"Backup written: {dump}")
-    return 1 if summary.failed else 0
+    return True
 
 
 def _positive_int(text: str) -> int:
@@ -120,9 +121,7 @@ def _page_fetcher(fetcher: PageFetcher | None) -> Generator[PageFetcher]:
 
 
 @contextmanager
-def _store(
-    store: Store | None, engine: Engine | None, *, dry_run: bool, dry_run_dir: Path
-) -> Generator[Store]:
+def _store(store: Store | None, *, dry_run: bool, dry_run_dir: Path) -> Generator[Store]:
     """The dry-run Store (no database connection), the given Store, or Postgres's."""
     if dry_run:
         yield DryRunStore(dry_run_dir)
@@ -130,5 +129,5 @@ def _store(
     if store is not None:
         yield store
         return
-    with open_postgres_store(engine) as postgres:
+    with open_postgres_store() as postgres:
         yield postgres

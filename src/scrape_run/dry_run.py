@@ -1,26 +1,39 @@
 """The dry run: a Store that writes a Scrape Run to a JSON file instead of the database.
 
 It reports nothing as already saved, keeps saved Job Posts in memory, and when the
-run finishes writes one JSON file to `dry-runs/` at the repo root (gitignored, ADR 0002).
+run finishes writes one JSON file to `dry-runs/` at the repo root. The folder is
+gitignored because it holds scraped content, which is never committed or republished
+(ADR 0002 allows personal use only).
 """
 
 import itertools
 import re
 from collections.abc import Iterable
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from storage import RunOutcome, RunRecorded, ScrapedJobPost
-from storage.models import StopReason
+from storage import (
+    NotRecorded,
+    RecordedInFile,
+    RunOutcome,
+    RunRecorded,
+    ScrapedJobPost,
+    StopReason,
+    started,
+)
 
 DRY_RUN_DIR = Path(__file__).resolve().parents[2] / "dry-runs"
-"""Where dry runs write their JSON files: a gitignored folder in the repo (ADR 0002)."""
+"""Where dry runs write their JSON files: a gitignored folder in the repo."""
 
 
 class _DryRunRecord(BaseModel):
-    """What a dry run would have recorded in `scrape_run` (no id, no database size)."""
+    """What a dry run would have recorded in `scrape_run` (no id, no database size).
+
+    Its keyword plus every RunOutcome field, flat, as the dry-run file has always held it.
+    """
 
     keyword: str
     started_at: datetime
@@ -45,12 +58,10 @@ class DryRunStore:
     def __init__(self, folder: Path = DRY_RUN_DIR) -> None:
         self._folder = folder
         self._keyword: str | None = None
-        self._started_at: datetime | None = None
         self._job_posts: list[ScrapedJobPost] = []
 
     def start_run(self, keyword: str, started_at: datetime) -> None:
-        self._keyword = keyword
-        self._started_at = started_at
+        self._keyword = keyword  # The start time comes again with the outcome.
 
     def already_saved(self, onlinejobs_ids: Iterable[int]) -> set[int]:
         return set()  # Every Search Result counts as unseen.
@@ -59,23 +70,12 @@ class DryRunStore:
         self._job_posts.append(post)
 
     def finish_run(self, outcome: RunOutcome) -> RunRecorded:
-        if self._keyword is None or self._started_at is None:
-            raise RuntimeError("start_run first")
-        record = _DryRunRecord(
-            keyword=self._keyword,
-            started_at=self._started_at,
-            finished_at=outcome.finished_at,
-            search_pages_fetched=outcome.search_pages_fetched,
-            job_posts_fetched=outcome.job_posts_fetched,
-            new_job_posts_saved=outcome.new_job_posts_saved,
-            stop_reason=outcome.stop_reason,
-            error_detail=outcome.error_detail,
-        )
+        record = _DryRunRecord(keyword=started(self._keyword), **asdict(outcome))
         try:
             path = _write(_DryRunFile(scrape_run=record, job_posts=self._job_posts), self._folder)
         except OSError as error:
-            return RunRecorded(failure=f"could not write the dry-run file: {error}")
-        return RunRecorded(file=path)
+            return NotRecorded(f"could not write the dry-run file: {error}")
+        return RecordedInFile(path)
 
 
 def _write(dry_run: _DryRunFile, folder: Path) -> Path:

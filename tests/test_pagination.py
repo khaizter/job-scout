@@ -40,9 +40,9 @@ def test_first_run_walks_search_pages_until_they_run_out() -> None:
 
     summary = run_scrape("developer", fetcher, db)
 
-    assert summary.stop_reason == "caught_up"
-    assert summary.search_pages_fetched == 3
-    assert summary.new_job_posts_saved == 35
+    assert summary.outcome.stop_reason == "caught_up"
+    assert summary.outcome.search_pages_fetched == 3
+    assert summary.outcome.new_job_posts_saved == 35
     assert _saved_ids(db) == [r.onlinejobs_id for r in page_one + page_two]
 
 
@@ -62,9 +62,9 @@ def test_second_run_with_nothing_new_fetches_one_search_page() -> None:
 
     summary = run_scrape("developer", fetcher, db)
 
-    assert summary.stop_reason == "caught_up"
-    assert summary.new_job_posts_saved == 0
-    assert summary.search_pages_fetched == 1
+    assert summary.outcome.stop_reason == "caught_up"
+    assert summary.outcome.new_job_posts_saved == 0
+    assert summary.outcome.search_pages_fetched == 1
     assert fetcher.requested == [_search_url(0)]
 
 
@@ -93,9 +93,9 @@ def test_on_a_mixed_page_only_unseen_job_posts_are_fetched() -> None:
 
     summary = run_scrape("developer", fetcher, db)
 
-    assert summary.stop_reason == "caught_up"
-    assert summary.new_job_posts_saved == 2
-    assert summary.job_posts_fetched == 2
+    assert summary.outcome.stop_reason == "caught_up"
+    assert summary.outcome.new_job_posts_saved == 2
+    assert summary.outcome.job_posts_fetched == 2
     assert fetcher.requested == [_search_url(0), new[0].url, new[1].url, _search_url(30)]
     assert _saved_ids(db) == [1000, 1001, 1002, 5000, 5001]
 
@@ -112,9 +112,9 @@ def test_run_stops_with_page_cap_after_15_search_pages() -> None:
 
     summary = run_scrape("developer", fetcher, db)
 
-    assert summary.stop_reason == "page_cap"
-    assert summary.search_pages_fetched == 15
-    assert summary.new_job_posts_saved == 15 * 30
+    assert summary.outcome.stop_reason == "page_cap"
+    assert summary.outcome.search_pages_fetched == 15
+    assert summary.outcome.new_job_posts_saved == 15 * 30
     assert _search_url(30 * 15) not in fetcher.requested
 
 
@@ -143,7 +143,7 @@ def test_second_keyword_does_not_duplicate_a_saved_job_post() -> None:
 
     summary = run_scrape("designer", fetcher, db)
 
-    assert summary.new_job_posts_saved == 1
+    assert summary.outcome.new_job_posts_saved == 1
     assert shared[0].url not in fetcher.requested
     assert _saved_ids(db) == [1000, 7000]
     [first_post] = [saved for saved in db.job_posts if saved.post.onlinejobs_id == 1000]

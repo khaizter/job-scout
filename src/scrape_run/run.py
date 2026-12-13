@@ -14,8 +14,17 @@ from pathlib import Path
 from scraping.fetcher import PageFetcher
 from scraping.onlinejobs import SearchResult
 from scraping.scraper import Scraper, SiteBlocked
-from storage import RunOutcome, ScrapedJobPost, Store
-from storage.models import StopReason, is_failure
+from storage import (
+    NotRecorded,
+    RecordedInDatabase,
+    RecordedInFile,
+    RunOutcome,
+    RunRecorded,
+    ScrapedJobPost,
+    StopReason,
+    Store,
+    is_failure,
+)
 
 SEARCH_PAGE_CAP = 15
 """A Scrape Run fetches at most this many search pages, then stops `page_cap`."""
@@ -23,25 +32,33 @@ SEARCH_PAGE_CAP = 15
 
 @dataclass(frozen=True)
 class ScrapeRunSummary:
-    """What a finished Scrape Run recorded."""
+    """What a finished Scrape Run did, and where it was recorded."""
 
-    scrape_run_id: int | None
-    """The `scrape_run` row's id; None if it was not recorded in the database (a dry run)."""
     keyword: str
-    stop_reason: StopReason
-    search_pages_fetched: int
-    job_posts_fetched: int
-    new_job_posts_saved: int
-    error_detail: str | None
-    dry_run_file: Path | None = None
-    """The JSON file a dry run wrote; None if it is not a dry run or the file failed."""
-    record_failure: str | None = None
-    """Why the run could not be recorded (e.g. the dry-run file could not be written)."""
+    outcome: RunOutcome
+    recorded: RunRecorded
+
+    @property
+    def scrape_run_id(self) -> int | None:
+        """The `scrape_run` row's id; None if it was not recorded in the database (a dry run)."""
+        recorded = self.recorded
+        return recorded.scrape_run_id if isinstance(recorded, RecordedInDatabase) else None
+
+    @property
+    def dry_run_file(self) -> Path | None:
+        """The JSON file a dry run wrote; None if it is not a dry run or the file failed."""
+        return self.recorded.path if isinstance(self.recorded, RecordedInFile) else None
+
+    @property
+    def error_detail(self) -> str | None:
+        """The run's error detail, plus why it could not be recorded, if it could not."""
+        not_recorded = self.recorded.reason if isinstance(self.recorded, NotRecorded) else None
+        return _joined([self.outcome.error_detail, not_recorded])
 
     @property
     def failed(self) -> bool:
         """It stopped `blocked` or `error`, or it could not be recorded."""
-        return is_failure(self.stop_reason) or self.record_failure is not None
+        return is_failure(self.outcome.stop_reason) or isinstance(self.recorded, NotRecorded)
 
 
 def run_scrape(
@@ -68,41 +85,35 @@ def run_scrape(
     included) stops it as `error`.
     """
     scraper = Scraper(fetcher, sleep=sleep)
-    store.start_run(keyword, clock())
+    started_at = clock()
+    store.start_run(keyword, started_at)
     walk = _Walk(keyword, scraper, store, clock)
     stop_detail: str | None = None
     stop_reason: StopReason
     try:
-        stop_reason = walk.walk(min(page_limit, SEARCH_PAGE_CAP))
+        stop_reason = walk.until_stopped(min(page_limit, SEARCH_PAGE_CAP))
     except SiteBlocked as blocked:
         stop_reason = "blocked"
         stop_detail = str(blocked)
     except Exception as error:
         stop_reason = "error"
         stop_detail = f"{type(error).__name__}: {error}"
-    error_detail = "; ".join(filter(None, [*scraper.skip_notes, stop_detail])) or None
 
-    recorded = store.finish_run(
-        RunOutcome(
-            stop_reason=stop_reason,
-            search_pages_fetched=scraper.search_pages_fetched,
-            job_posts_fetched=scraper.job_pages_fetched,
-            new_job_posts_saved=walk.saved,
-            error_detail=error_detail,
-            finished_at=clock(),
-        )
-    )
-    return ScrapeRunSummary(
-        scrape_run_id=recorded.scrape_run_id,
-        keyword=keyword,
+    outcome = RunOutcome(
         stop_reason=stop_reason,
         search_pages_fetched=scraper.search_pages_fetched,
         job_posts_fetched=scraper.job_pages_fetched,
-        new_job_posts_saved=walk.saved,
-        error_detail="; ".join(filter(None, [error_detail, recorded.failure])) or None,
-        dry_run_file=recorded.file,
-        record_failure=recorded.failure,
+        new_job_posts_saved=walk.new_job_posts_saved,
+        error_detail=_joined([*scraper.skip_notes, stop_detail]),
+        started_at=started_at,
+        finished_at=clock(),
     )
+    return ScrapeRunSummary(keyword, outcome, store.finish_run(outcome))
+
+
+def _joined(details: list[str | None]) -> str | None:
+    """The details that are there, joined with "; ", or None if there are none."""
+    return "; ".join(filter(None, details)) or None
 
 
 class _Walk:
@@ -116,9 +127,9 @@ class _Walk:
         self._store = store
         self._clock = clock
         self._job_pages_asked: set[int] = set()
-        self.saved = 0
+        self.new_job_posts_saved = 0
 
-    def walk(self, page_cap: int) -> StopReason:
+    def until_stopped(self, page_cap: int) -> StopReason:
         """Walk the search pages from the newest until a stop rule says to stop."""
         for search_results in self._scraper.search_pages(self._keyword, page_cap):
             already_saved = self._store.already_saved(r.onlinejobs_id for r in search_results)
@@ -150,4 +161,4 @@ class _Walk:
                 scraped_at=self._clock(),
             )
         )
-        self.saved += 1
+        self.new_job_posts_saved += 1
