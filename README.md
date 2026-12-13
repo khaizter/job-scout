@@ -89,6 +89,27 @@ them and they don't run on PRs: they cost money, aren't deterministic and give
 scores rather than pass/fail. Code around a model is still tested in its package's
 test folder with a fake model.
 
+## CI (GitHub Actions)
+
+`.github/workflows/check.yml` runs the same checks as `scripts/check.py`, in the
+same order, on every pull request and every push to `main`. Its single job,
+**Lint, types and tests**, runs on Ubuntu:
+
+1. installs uv and the Python version in `.python-version`;
+2. `uv sync --locked` (fails if `uv.lock` is out of date);
+3. `docker compose up -d --wait db` (the same Postgres as local development);
+4. `ruff check .`, `ruff format --check .`, `pyright`, then `pytest`, each its
+   own step so a failure is easy to find in the log.
+
+It has read-only permissions and uses no secrets: tests use the Compose
+Postgres through the default `TEST_DATABASE_URL`, never Supabase, and never
+send requests to onlinejobs.ph (the live structure check stays a manual
+script). A newer push to a pull request cancels its older, still-running run.
+
+Making the check required before merging is a repository setting, not part of
+the workflow: in the repository's branch protection (or ruleset) for `main`,
+require the status check **Lint, types and tests**.
+
 ## Run a Scrape Run
 
 Against the database in `DATABASE_URL` (migrate it first, see below):
