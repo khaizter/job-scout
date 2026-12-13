@@ -5,8 +5,8 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from job_scout.scrape_run import run_scrape
-from job_scout.storage import JobPost
+from scrape_run.run import run_scrape
+from storage.models import JobPost
 
 
 def _search_url(offset: int, keyword: str = "developer") -> str:

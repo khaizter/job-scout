@@ -14,9 +14,9 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import main
-from job_scout.backup import BackupFailed, backup_database
-from job_scout.storage import JobPost
+from scrape_run.command_line import main
+from storage.backup import BackupFailed, backup_database
+from storage.models import JobPost
 
 PG_DUMP_IN_DB_CONTAINER = ["docker", "compose", "exec", "-T", "-e", "PGPASSWORD", "db", "pg_dump"]
 DATABASE_URL_IN_DB_CONTAINER = "postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout"

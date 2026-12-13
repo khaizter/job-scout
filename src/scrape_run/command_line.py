@@ -1,6 +1,6 @@
 """Command line: run one Scrape Run against the database in DATABASE_URL, then back it up.
 
-Usage: uv run python -m job_scout [--keyword developer] [--pages N] [--dry-run]
+Usage: uv run job-scout [--keyword developer] [--pages N] [--dry-run]
 
 To try a run by hand without touching real data, `--dry-run --pages N` uses no
 database and no backup, and writes what it fetched to a JSON file in dry-runs/.
@@ -15,10 +15,10 @@ from pathlib import Path
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from job_scout.backup import BackupFailed, backup_from_env
-from job_scout.database import create_engine_from_env
-from job_scout.fetcher import HttpxPageFetcher, PageFetcher
-from job_scout.scrape_run import DRY_RUN_DIR, SEARCH_PAGE_CAP, run_scrape
+from scrape_run.run import DRY_RUN_DIR, SEARCH_PAGE_CAP, run_scrape
+from scraping.fetcher import HttpxPageFetcher, PageFetcher
+from storage.backup import BackupFailed, backup_from_env
+from storage.database import create_engine_from_env
 
 
 def main(
@@ -38,7 +38,7 @@ def main(
     `fetcher`, `engine`, `backup` and `dry_run_dir` default to the real site,
     DATABASE_URL, a pg_dump into BACKUP_DIR and dry-runs/ in the repo; tests pass their own.
     """
-    parser = argparse.ArgumentParser(prog="job_scout", description=__doc__)
+    parser = argparse.ArgumentParser(prog="job-scout", description=__doc__)
     parser.add_argument("--keyword", default="developer", help="search keyword")
     parser.add_argument(
         "--pages",
@@ -131,7 +131,3 @@ def _session(engine: Engine | None, *, needed: bool) -> Generator[Session | None
     finally:
         if owned_engine is not None:
             owned_engine.dispose()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

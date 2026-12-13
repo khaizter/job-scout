@@ -3,8 +3,8 @@
 from fakes import FakePageFetcher
 from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 
-from job_scout.fetcher import Blocked, FetchResult
-from job_scout.structure_check import check_live_structure
+from scraping.fetcher import Blocked, FetchResult
+from scraping.structure_check import check_live_structure
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 WIDGET = FakeResult(1234567, "Widget Backend Developer")

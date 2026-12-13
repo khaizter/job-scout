@@ -23,4 +23,4 @@ COPY migrations ./migrations
 RUN uv sync --locked --no-dev
 
 ENV PATH="/app/.venv/bin:${PATH}" BACKUP_DIR=/backups
-ENTRYPOINT ["python", "-m", "job_scout"]
+ENTRYPOINT ["job-scout"]

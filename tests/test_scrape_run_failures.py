@@ -7,10 +7,10 @@ from onlinejobs_pages import FakeJob, FakeResult, captcha_page, job_page, search
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import main
-from job_scout.fetcher import Blocked, FetchFailed
-from job_scout.scrape_run import run_scrape
-from job_scout.storage import JobPost, ScrapeRun
+from scrape_run.command_line import main
+from scrape_run.run import run_scrape
+from scraping.fetcher import Blocked, FetchFailed
+from storage.models import JobPost, ScrapeRun
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"
