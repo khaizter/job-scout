@@ -7,9 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakePageFetcher
-from mock_db import MockDb
-from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,6 +15,10 @@ from scrape_run.dry_run import DRY_RUN_DIR
 from scraping.fetcher import Blocked
 from storage import RunOutcome
 from storage.models import JobPost, ScrapeRun
+from tests.support import REPO_ROOT
+from tests.support.fakes import FakePageFetcher
+from tests.support.mock_db import MockDb
+from tests.support.onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 
 
 def _search_url(offset: int) -> str:
@@ -239,12 +240,11 @@ def test_a_dry_run_that_cannot_write_its_file_exits_non_zero(tmp_path: Path) -> 
 
 
 def test_the_dry_run_folder_is_inside_the_repo_and_gitignored() -> None:
-    repo = Path(__file__).resolve().parent.parent
     a_dry_run_file = DRY_RUN_DIR / "dry-run-20261214T090000Z-developer.json"
 
-    assert DRY_RUN_DIR.parent == repo
+    assert DRY_RUN_DIR.parent == REPO_ROOT
     ignored = subprocess.run(
-        ["git", "check-ignore", "--quiet", "--no-index", str(a_dry_run_file)], cwd=repo
+        ["git", "check-ignore", "--quiet", "--no-index", str(a_dry_run_file)], cwd=REPO_ROOT
     )
     assert ignored.returncode == 0, "dry-runs/ must be gitignored (scraped content)"
 

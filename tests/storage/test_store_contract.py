@@ -4,10 +4,10 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 import pytest
-from mock_db import MockDb
 from sqlalchemy.orm import Session
 
 from storage import PostgresStore, RecordedInDatabase, RunOutcome, ScrapedJobPost, Store
+from tests.support.mock_db import MockDb
 
 STARTED = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
 FINISHED = datetime(2026, 12, 14, 6, 5, tzinfo=UTC)
@@ -15,10 +15,12 @@ FINISHED = datetime(2026, 12, 14, 6, 5, tzinfo=UTC)
 type MakeStore = Callable[[], Store]
 
 
-@pytest.fixture(params=["postgres", "mock_db"])
+# The Postgres variant's param names the `session` fixture it asks for at run time,
+# which is how the conftest knows to mark it `db`.
+@pytest.fixture(params=[pytest.param("session", id="postgres"), "mock_db"])
 def make_store(request: pytest.FixtureRequest) -> MakeStore:
     """Makes Stores that share one database: a Postgres one, or one mock db."""
-    if request.param == "postgres":
+    if request.param == "session":
         session: Session = request.getfixturevalue("session")
         return lambda: PostgresStore(session)
     db = MockDb()

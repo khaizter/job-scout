@@ -2,15 +2,15 @@
 
 import re
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parent.parent
+from tests.support import REPO_ROOT
+
 _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 _REPO_PLACEHOLDER = "C:\\path\\to\\job-scout"
 
 
 def _task() -> ET.Element:
-    return ET.parse(_ROOT / "scheduling" / "job-scout-daily.xml").getroot()
+    return ET.parse(REPO_ROOT / "scheduling" / "job-scout-daily.xml").getroot()
 
 
 def test_task_runs_once_a_day() -> None:
@@ -34,6 +34,6 @@ def test_task_names_no_user() -> None:
 
 
 def test_wrapper_runs_the_scraper_and_returns_its_exit_code() -> None:
-    script = (_ROOT / "scheduling" / "run-daily.ps1").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "scheduling" / "run-daily.ps1").read_text(encoding="utf-8")
     assert re.search(r"docker compose run --rm scraper --keyword developer", script)
     assert re.search(r"^exit \$LASTEXITCODE$|^exit \$exitCode$", script, re.MULTILINE)
