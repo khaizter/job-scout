@@ -3,18 +3,17 @@
 from datetime import UTC, date, datetime
 
 from fakes import FakePageFetcher
+from mock_db import DATABASE_SIZE_BYTES, MockDb
 from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from scrape_run.run import run_scrape
-from storage.models import JobPost, ScrapeRun
+from storage import ScrapedJobPost
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"
 
 
-def test_first_run_saves_every_job_post_on_the_first_search_page(session: Session) -> None:
+def test_first_run_saves_every_job_post_on_the_first_search_page() -> None:
     widget = FakeResult(
         1234567,
         "Widget Backend Developer",
@@ -41,11 +40,13 @@ def test_first_run_saves_every_job_post_on_the_first_search_page(session: Sessio
         }
     )
 
-    run_scrape("developer", fetcher, session)
+    db = MockDb()
 
-    posts = session.scalars(select(JobPost).order_by(JobPost.onlinejobs_id)).all()
-    assert [post.onlinejobs_id for post in posts] == [1234567, 7654321]
-    widget_post = posts[0]
+    summary = run_scrape("developer", fetcher, db)
+
+    posts = sorted(db.job_posts, key=lambda saved: saved.post.onlinejobs_id)
+    assert [saved.post.onlinejobs_id for saved in posts] == [1234567, 7654321]
+    widget_post = posts[0].post
     assert (
         widget_post.url
         == "https://www.onlinejobs.ph/jobseekers/job/widget-backend-developer-1234567"
@@ -60,22 +61,23 @@ def test_first_run_saves_every_job_post_on_the_first_search_page(session: Sessio
     assert "Apply now." in widget_post.description_markdown
     assert "<" not in widget_post.description_markdown
 
-    run = session.scalars(select(ScrapeRun)).one()
-    assert all(post.first_scrape_run_id == run.id for post in posts)
-    assert all(post.scraped_at >= run.started_at for post in posts)
+    [run] = db.scrape_runs
+    assert summary.scrape_run_id == run.id
+    assert all(saved.first_scrape_run_id == run.id for saved in posts)
+    assert all(saved.post.scraped_at >= run.started_at for saved in posts)
     assert run.keyword == "developer"
-    assert run.finished_at is not None
-    assert run.finished_at >= run.started_at
-    assert run.search_pages_fetched == 2
-    assert run.job_posts_fetched == 2
-    assert run.new_job_posts_saved == 2
-    assert run.stop_reason == "caught_up"
-    assert run.database_size_bytes is not None
-    assert run.database_size_bytes > 0
+    assert run.outcome is not None
+    assert run.outcome.finished_at >= run.started_at
+    assert run.outcome.search_pages_fetched == 2
+    assert run.outcome.job_posts_fetched == 2
+    assert run.outcome.new_job_posts_saved == 2
+    assert run.outcome.stop_reason == "caught_up"
+    assert run.outcome.error_detail is None
+    assert run.database_size_bytes == DATABASE_SIZE_BYTES
     assert fetcher.requested == [FIRST_SEARCH_PAGE, widget.url, gadget.url, PAST_THE_END]
 
 
-def _scrape_one(session: Session, job: FakeJob, result: FakeResult | None = None) -> JobPost:
+def _scrape_one(job: FakeJob, result: FakeResult | None = None) -> ScrapedJobPost:
     """Run a Scrape Run whose only Search Result is `job`, and return the saved Job Post."""
     result = result or FakeResult(job.onlinejobs_id, job.title)
     fetcher = FakePageFetcher(
@@ -85,11 +87,13 @@ def _scrape_one(session: Session, job: FakeJob, result: FakeResult | None = None
             result.url: job_page(job),
         }
     )
-    run_scrape("developer", fetcher, session)
-    return session.scalars(select(JobPost)).one()
+    db = MockDb()
+    run_scrape("developer", fetcher, db)
+    [saved] = db.job_posts
+    return saved.post
 
 
-def test_negotiable_wage_and_missing_fields_are_saved_as_null(session: Session) -> None:
+def test_negotiable_wage_and_missing_fields_are_saved_as_null() -> None:
     job = FakeJob(
         2222222,
         "Vague Developer",
@@ -100,7 +104,7 @@ def test_negotiable_wage_and_missing_fields_are_saved_as_null(session: Session) 
     )
     result = FakeResult(2222222, "Vague Developer", posted_manila="", posted_utc="")
 
-    post = _scrape_one(session, job, result)
+    post = _scrape_one(job, result)
 
     assert post.wage_text is None
     assert post.type_of_work is None
@@ -109,7 +113,7 @@ def test_negotiable_wage_and_missing_fields_are_saved_as_null(session: Session) 
     assert post.posted_at is None
 
 
-def test_markdown_keeps_bullet_lists_and_link_urls(session: Session) -> None:
+def test_markdown_keeps_bullet_lists_and_link_urls() -> None:
     job = FakeJob(
         3333333,
         "Listy Developer",
@@ -121,7 +125,7 @@ def test_markdown_keeps_bullet_lists_and_link_urls(session: Session) -> None:
         ),
     )
 
-    post = _scrape_one(session, job)
+    post = _scrape_one(job)
 
     markdown = post.description_markdown
     assert "- Write the made-up API\n- Review code daily" in markdown
