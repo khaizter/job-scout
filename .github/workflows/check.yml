@@ -1,6 +1,7 @@
 # Runs the same checks as `uv run scripts/check.py`, as separate steps so a
 # failure is easy to find. No secrets: tests use the Compose `db` Postgres
-# (ADR 0003) and the fake page fetcher, never onlinejobs.ph (ADR 0002).
+# (local Postgres for development and tests, ADR 0003) and the fake page
+# fetcher, never onlinejobs.ph.
 # Making this check required on main is a repository setting (branch protection).
 name: Check
 
