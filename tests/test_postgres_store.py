@@ -7,8 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from storage import PostgresStore, RunOutcome, ScrapedJobPost
-from storage.models import JobPost, ScrapeRun, StopReason
+from storage import PostgresStore, RecordedInDatabase, RunOutcome, ScrapedJobPost, StopReason
+from storage.models import JobPost, ScrapeRun
 
 STARTED = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
 FINISHED = datetime(2026, 12, 14, 6, 5, tzinfo=UTC)
@@ -21,6 +21,7 @@ def _outcome(stop_reason: StopReason = "caught_up", error_detail: str | None = N
         job_posts_fetched=3,
         new_job_posts_saved=1,
         error_detail=error_detail,
+        started_at=STARTED,
         finished_at=FINISHED,
     )
 
@@ -31,7 +32,7 @@ def test_finishing_a_run_records_its_outcome_and_database_size(session: Session)
 
     recorded = store.finish_run(_outcome(stop_reason="blocked", error_detail="https://x: captcha"))
 
-    assert recorded.scrape_run_id is not None
+    assert isinstance(recorded, RecordedInDatabase)
     run = session.get_one(ScrapeRun, recorded.scrape_run_id)
     assert (run.keyword, run.started_at, run.finished_at) == ("developer", STARTED, FINISHED)
     assert (run.search_pages_fetched, run.job_posts_fetched, run.new_job_posts_saved) == (2, 3, 1)
@@ -70,6 +71,7 @@ def test_job_posts_saved_before_a_stop_stay_saved(session: Session) -> None:
     store.save(_post(101))
 
     recorded = store.finish_run(_outcome(stop_reason="error", error_detail="boom"))
+    assert isinstance(recorded, RecordedInDatabase)
 
     later = PostgresStore(session)
     later.start_run("designer", FINISHED)
@@ -88,6 +90,6 @@ def test_a_job_post_is_saved_once_by_onlinejobs_id(session: Session) -> None:
         store.save(_post(101))
 
     recorded = store.finish_run(_outcome(stop_reason="error", error_detail="duplicate"))
-    assert recorded.scrape_run_id is not None
+    assert isinstance(recorded, RecordedInDatabase)
     assert session.get_one(ScrapeRun, recorded.scrape_run_id).stop_reason == "error"
     assert len(session.scalars(select(JobPost)).all()) == 1

@@ -7,7 +7,7 @@ import pytest
 from mock_db import MockDb
 from sqlalchemy.orm import Session
 
-from storage import PostgresStore, RunOutcome, ScrapedJobPost, Store
+from storage import PostgresStore, RecordedInDatabase, RunOutcome, ScrapedJobPost, Store
 
 STARTED = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
 FINISHED = datetime(2026, 12, 14, 6, 5, tzinfo=UTC)
@@ -47,6 +47,7 @@ def _outcome() -> RunOutcome:
         job_posts_fetched=1,
         new_job_posts_saved=1,
         error_detail=None,
+        started_at=STARTED,
         finished_at=FINISHED,
     )
 
@@ -70,7 +71,6 @@ def test_job_posts_saved_in_one_run_are_already_saved_in_the_next(make_store: Ma
     assert second.already_saved([101, 102]) == {101}
     second_recorded = second.finish_run(_outcome())
 
-    assert first_recorded.scrape_run_id is not None
-    assert second_recorded.scrape_run_id is not None
+    assert isinstance(first_recorded, RecordedInDatabase)
+    assert isinstance(second_recorded, RecordedInDatabase)
     assert first_recorded.scrape_run_id != second_recorded.scrape_run_id
-    assert (first_recorded.file, first_recorded.failure) == (None, None)

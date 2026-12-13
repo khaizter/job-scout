@@ -246,7 +246,7 @@ def test_the_dry_run_folder_is_inside_the_repo_and_gitignored() -> None:
     ignored = subprocess.run(
         ["git", "check-ignore", "--quiet", "--no-index", str(a_dry_run_file)], cwd=repo
     )
-    assert ignored.returncode == 0, "dry-runs/ must be gitignored (ADR 0002)"
+    assert ignored.returncode == 0, "dry-runs/ must be gitignored (scraped content)"
 
 
 def test_two_dry_runs_in_the_same_second_keep_both_files(tmp_path: Path) -> None:

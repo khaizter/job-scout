@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from storage import RunOutcome, RunRecorded, ScrapedJobPost
+from storage import RecordedInDatabase, RunOutcome, RunRecorded, ScrapedJobPost, started
 
 DATABASE_SIZE_BYTES = 8_000_000
 """The database size the mock db always reports."""
@@ -57,9 +57,8 @@ class MockDb:
         run = self._current()
         run.outcome = outcome
         run.database_size_bytes = DATABASE_SIZE_BYTES
-        return RunRecorded(scrape_run_id=run.id)
+        return RecordedInDatabase(run.id)
 
     def _current(self) -> MockScrapeRun:
-        if not self.scrape_runs or self.scrape_runs[-1].outcome is not None:
-            raise RuntimeError("start_run first")
-        return self.scrape_runs[-1]
+        unfinished = self.scrape_runs[-1] if self.scrape_runs else None
+        return started(unfinished if unfinished and unfinished.outcome is None else None)
