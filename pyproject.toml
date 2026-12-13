@@ -33,6 +33,11 @@ packages = ["src/scraping", "src/storage", "src/scrape_run"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# importlib mode: test files in different folders may share a name. The repo root on
+# the path makes the shared helpers importable as `tests.support`.
+addopts = ["--import-mode=importlib", "--strict-markers"]
+pythonpath = ["."]
+markers = ["db: needs the local Postgres (added automatically by tests/conftest.py)"]
 
 [tool.ruff]
 line-length = 100

@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parent.parent
+_ROOT = Path(__file__).resolve().parents[2]
 _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 _REPO_PLACEHOLDER = "C:\\path\\to\\job-scout"
 

@@ -1,10 +1,9 @@
 """Pagination and the stop rules, driven through the Scrape Run entry point."""
 
-from fakes import FakePageFetcher
-from mock_db import MockDb
-from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
-
 from scrape_run.run import run_scrape
+from tests.support.fakes import FakePageFetcher
+from tests.support.mock_db import MockDb
+from tests.support.onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 
 
 def _search_url(offset: int, keyword: str = "developer") -> str:

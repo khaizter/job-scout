@@ -2,9 +2,6 @@
 
 from pathlib import Path
 
-from fakes import FakePageFetcher
-from mock_db import MockDb
-from onlinejobs_pages import FakeJob, FakeResult, captcha_page, job_page, search_page
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +10,9 @@ from scrape_run.run import run_scrape
 from scraping.fetcher import Blocked, FetchFailed
 from storage import PostgresStore
 from storage.models import JobPost, ScrapeRun
+from tests.support.fakes import FakePageFetcher
+from tests.support.mock_db import MockDb
+from tests.support.onlinejobs_pages import FakeJob, FakeResult, captcha_page, job_page, search_page
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"
