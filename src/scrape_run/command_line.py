@@ -13,12 +13,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import Engine
-from sqlalchemy.orm import Session
 
-from scrape_run.run import DRY_RUN_DIR, SEARCH_PAGE_CAP, run_scrape
+from scrape_run.dry_run import DRY_RUN_DIR, DryRunStore
+from scrape_run.run import SEARCH_PAGE_CAP, run_scrape
 from scraping.fetcher import HttpxPageFetcher, PageFetcher
+from storage import Store, open_postgres_store
 from storage.backup import BackupFailed, backup_from_env
-from storage.database import create_engine_from_env
 
 
 def main(
@@ -26,6 +26,7 @@ def main(
     *,
     fetcher: PageFetcher | None = None,
     engine: Engine | None = None,
+    store: Store | None = None,
     backup: Callable[[], Path] = backup_from_env,
     dry_run_dir: Path = DRY_RUN_DIR,
 ) -> int:
@@ -35,6 +36,8 @@ def main(
     A failed backup never undoes the Job Posts the run saved.
     With `--dry-run` there is no database and no backup; the run writes a JSON file
     into `dry_run_dir`, and failing to write it also returns 1.
+    A real run records into `store`, by default Postgres over `engine` (or DATABASE_URL's);
+    a dry run records into the dry-run Store instead.
     `fetcher`, `engine`, `backup` and `dry_run_dir` default to the real site,
     DATABASE_URL, a pg_dump into BACKUP_DIR and dry-runs/ in the repo; tests pass their own.
     """
@@ -61,15 +64,13 @@ def main(
 
     with (
         _page_fetcher(fetcher) as live_fetcher,
-        _session(engine, needed=not dry_run) as session,
+        _store(store, engine, dry_run=dry_run, dry_run_dir=dry_run_dir) as run_store,
     ):
         summary = run_scrape(
             args.keyword,
             live_fetcher,
-            session,
+            run_store,
             page_limit=SEARCH_PAGE_CAP if args.pages is None else args.pages,
-            dry_run=dry_run,
-            dry_run_dir=dry_run_dir,
         )
 
     name = "Dry run" if dry_run else f"Scrape Run {summary.scrape_run_id}"
@@ -119,15 +120,15 @@ def _page_fetcher(fetcher: PageFetcher | None) -> Generator[PageFetcher]:
 
 
 @contextmanager
-def _session(engine: Engine | None, *, needed: bool) -> Generator[Session | None]:
-    """A session on the given engine or DATABASE_URL's, or None (no connection) if not needed."""
-    if not needed:
-        yield None
+def _store(
+    store: Store | None, engine: Engine | None, *, dry_run: bool, dry_run_dir: Path
+) -> Generator[Store]:
+    """The dry-run Store (no database connection), the given Store, or Postgres's."""
+    if dry_run:
+        yield DryRunStore(dry_run_dir)
         return
-    owned_engine = create_engine_from_env() if engine is None else None
-    try:
-        with Session(engine or owned_engine) as session:
-            yield session
-    finally:
-        if owned_engine is not None:
-            owned_engine.dispose()
+    if store is not None:
+        yield store
+        return
+    with open_postgres_store(engine) as postgres:
+        yield postgres

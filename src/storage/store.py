@@ -4,15 +4,18 @@
 session, a commit or a rollback.
 """
 
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from storage.database import create_engine_from_env
 from storage.models import (
     JobPost,
     ScrapeRun,
@@ -132,3 +135,15 @@ class PostgresStore:
         if self._run is None:
             raise RuntimeError("start_run first")
         return self._run
+
+
+@contextmanager
+def open_postgres_store(engine: Engine | None = None) -> Generator[PostgresStore]:
+    """A PostgresStore on `engine`, or on DATABASE_URL's database; closed afterwards."""
+    owned_engine = create_engine_from_env() if engine is None else None
+    try:
+        with Session(engine or owned_engine) as session:
+            yield PostgresStore(session)
+    finally:
+        if owned_engine is not None:
+            owned_engine.dispose()

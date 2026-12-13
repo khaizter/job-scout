@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from fakes import FakePageFetcher
+from mock_db import MockDb
 from onlinejobs_pages import FakeJob, FakeResult, captcha_page, job_page, search_page
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -32,6 +33,10 @@ def _saved_ids(session: Session) -> list[int]:
     return list(session.scalars(select(JobPost.onlinejobs_id).order_by(JobPost.onlinejobs_id)))
 
 
+def _mock_saved_ids(db: MockDb) -> list[int]:
+    return sorted(saved.post.onlinejobs_id for saved in db.job_posts)
+
+
 def test_a_429_mid_run_stops_as_blocked_keeps_saved_posts_and_exits_non_zero(
     session: Session, migrated_engine: Engine
 ) -> None:
@@ -57,7 +62,8 @@ def test_a_429_mid_run_stops_as_blocked_keeps_saved_posts_and_exits_non_zero(
     assert THIRD.url not in fetcher.requested
 
 
-def test_a_captcha_page_stops_the_run_as_blocked(session: Session) -> None:
+def test_a_captcha_page_stops_the_run_as_blocked() -> None:
+    db = MockDb()
     fetcher = FakePageFetcher(
         {
             FIRST_SEARCH_PAGE: search_page([FIRST, SECOND]),
@@ -66,16 +72,32 @@ def test_a_captcha_page_stops_the_run_as_blocked(session: Session) -> None:
         }
     )
 
-    summary = run_scrape("developer", fetcher, session)
+    summary = run_scrape("developer", fetcher, db)
 
     assert summary.stop_reason == "blocked"
     assert summary.error_detail is not None
     assert "captcha" in summary.error_detail
-    assert _saved_ids(session) == []
+    assert _mock_saved_ids(db) == []
     assert SECOND.url not in fetcher.requested
 
 
-def test_a_timeout_then_a_success_on_retry_saves_the_post(session: Session) -> None:
+def test_a_blocked_search_page_stops_the_run_as_blocked_before_any_job_page() -> None:
+    db = MockDb()
+    fetcher = FakePageFetcher({FIRST_SEARCH_PAGE: Blocked("HTTP 403")})
+
+    summary = run_scrape("developer", fetcher, db)
+
+    assert summary.stop_reason == "blocked"
+    assert summary.error_detail == f"{FIRST_SEARCH_PAGE}: HTTP 403"
+    assert summary.search_pages_fetched == 0
+    assert fetcher.requested == [FIRST_SEARCH_PAGE]
+    [run] = db.scrape_runs
+    assert run.outcome is not None
+    assert run.outcome.stop_reason == "blocked"
+
+
+def test_a_timeout_then_a_success_on_retry_saves_the_post() -> None:
+    db = MockDb()
     sleeps: list[float] = []
     fetcher = FakePageFetcher(
         {
@@ -85,18 +107,17 @@ def test_a_timeout_then_a_success_on_retry_saves_the_post(session: Session) -> N
         }
     )
 
-    summary = run_scrape("developer", fetcher, session, sleep=sleeps.append)
+    summary = run_scrape("developer", fetcher, db, sleep=sleeps.append)
 
     assert summary.stop_reason == "caught_up"
-    assert _saved_ids(session) == [FIRST.onlinejobs_id]
+    assert _mock_saved_ids(db) == [FIRST.onlinejobs_id]
     assert fetcher.requested.count(FIRST.url) == 2
     assert len(sleeps) == 1
     assert sleeps[0] > 0
 
 
-def test_a_page_still_failing_past_the_retry_limit_is_skipped_and_the_run_continues(
-    session: Session,
-) -> None:
+def test_a_page_still_failing_past_the_retry_limit_is_skipped_and_the_run_continues() -> None:
+    db = MockDb()
     sleeps: list[float] = []
     fetcher = FakePageFetcher(
         {
@@ -107,18 +128,17 @@ def test_a_page_still_failing_past_the_retry_limit_is_skipped_and_the_run_contin
         }
     )
 
-    summary = run_scrape("developer", fetcher, session, sleep=sleeps.append)
+    summary = run_scrape("developer", fetcher, db, sleep=sleeps.append)
 
     assert summary.stop_reason == "caught_up"
-    assert _saved_ids(session) == [SECOND.onlinejobs_id]
+    assert _mock_saved_ids(db) == [SECOND.onlinejobs_id]
     assert fetcher.requested.count(FIRST.url) == 3  # the first try and two retries
     assert len(sleeps) == 2
     assert sleeps[1] > sleeps[0]
 
 
-def test_a_job_page_that_does_not_parse_is_skipped_and_the_run_goes_on(
-    session: Session,
-) -> None:
+def test_a_job_page_that_does_not_parse_is_skipped_and_the_run_goes_on() -> None:
+    db = MockDb()
     fetcher = FakePageFetcher(
         {
             FIRST_SEARCH_PAGE: search_page([FIRST, SECOND, THIRD]),
@@ -129,10 +149,10 @@ def test_a_job_page_that_does_not_parse_is_skipped_and_the_run_goes_on(
         }
     )
 
-    summary = run_scrape("developer", fetcher, session)
+    summary = run_scrape("developer", fetcher, db)
 
     assert summary.stop_reason == "caught_up"
-    assert _saved_ids(session) == [FIRST.onlinejobs_id, THIRD.onlinejobs_id]
+    assert _mock_saved_ids(db) == [FIRST.onlinejobs_id, THIRD.onlinejobs_id]
     assert summary.job_posts_fetched == 3
     assert summary.new_job_posts_saved == 2
     assert summary.error_detail is not None
@@ -140,9 +160,8 @@ def test_a_job_page_that_does_not_parse_is_skipped_and_the_run_goes_on(
     assert "ParseError" in summary.error_detail
 
 
-def test_an_unexpected_exception_records_error_with_detail_and_exits_non_zero(
-    session: Session, migrated_engine: Engine
-) -> None:
+def test_an_unexpected_exception_records_error_with_detail_and_exits_non_zero() -> None:
+    db = MockDb()
     fetcher = FakePageFetcher(
         {
             FIRST_SEARCH_PAGE: search_page([FIRST]),
@@ -151,13 +170,13 @@ def test_an_unexpected_exception_records_error_with_detail_and_exits_non_zero(
         }
     )
 
-    exit_code = main(
-        ["--keyword", "developer"], fetcher=fetcher, engine=migrated_engine, backup=_no_backup
-    )
+    exit_code = main(["--keyword", "developer"], fetcher=fetcher, store=db, backup=_no_backup)
 
     assert exit_code != 0
-    assert _saved_ids(session) == [FIRST.onlinejobs_id]
-    run = session.scalars(select(ScrapeRun)).one()
+    assert _mock_saved_ids(db) == [FIRST.onlinejobs_id]
+    [scrape_run] = db.scrape_runs
+    run = scrape_run.outcome
+    assert run is not None
     assert run.stop_reason == "error"
     assert run.job_posts_fetched == 1
     assert run.error_detail is not None
@@ -169,9 +188,8 @@ THIRD_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch/60?jobkeywor
 FOURTH_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch/90?jobkeyword=developer"
 
 
-def test_a_search_page_still_failing_past_the_retry_limit_is_skipped_and_the_walk_goes_on(
-    session: Session,
-) -> None:
+def test_a_search_page_still_failing_past_the_retry_limit_is_skipped_and_the_walk_goes_on() -> None:
+    db = MockDb()
     fetcher = FakePageFetcher(
         {
             FIRST_SEARCH_PAGE: search_page([FIRST]),
@@ -183,10 +201,10 @@ def test_a_search_page_still_failing_past_the_retry_limit_is_skipped_and_the_wal
         }
     )
 
-    summary = run_scrape("developer", fetcher, session, sleep=lambda _: None)
+    summary = run_scrape("developer", fetcher, db, sleep=lambda _: None)
 
     assert summary.stop_reason == "caught_up"
-    assert _saved_ids(session) == [FIRST.onlinejobs_id, SECOND.onlinejobs_id]
+    assert _mock_saved_ids(db) == [FIRST.onlinejobs_id, SECOND.onlinejobs_id]
     assert fetcher.requested.count(SECOND_SEARCH_PAGE) == 3  # the first try and two retries
     assert summary.search_pages_fetched == 3
     assert summary.error_detail is not None
@@ -194,7 +212,8 @@ def test_a_search_page_still_failing_past_the_retry_limit_is_skipped_and_the_wal
     assert "503" in summary.error_detail
 
 
-def test_a_job_page_that_is_gone_is_skipped_without_retrying(session: Session) -> None:
+def test_a_job_page_that_is_gone_is_skipped_without_retrying() -> None:
+    db = MockDb()
     sleeps: list[float] = []
     fetcher = FakePageFetcher(
         {
@@ -205,9 +224,9 @@ def test_a_job_page_that_is_gone_is_skipped_without_retrying(session: Session) -
         }
     )
 
-    summary = run_scrape("developer", fetcher, session, sleep=sleeps.append)
+    summary = run_scrape("developer", fetcher, db, sleep=sleeps.append)
 
     assert summary.stop_reason == "caught_up"
-    assert _saved_ids(session) == [SECOND.onlinejobs_id]
+    assert _mock_saved_ids(db) == [SECOND.onlinejobs_id]
     assert fetcher.requested.count(FIRST.url) == 1
     assert sleeps == []
