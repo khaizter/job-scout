@@ -11,8 +11,8 @@ Usage: uv run scripts/check_live_structure.py [--keyword developer]
 import argparse
 import sys
 
-from job_scout.fetcher import HttpxPageFetcher
-from job_scout.structure_check import check_live_structure
+from scraping.fetcher import HttpxPageFetcher
+from scraping.structure_check import check_live_structure
 
 
 def main(argv: list[str] | None = None) -> int:

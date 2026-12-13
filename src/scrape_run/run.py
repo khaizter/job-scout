@@ -16,8 +16,8 @@ from typing import Protocol
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from job_scout.fetcher import Blocked, CarefulPageFetcher, FetchFailed, PageFetcher
-from job_scout.onlinejobs import (
+from scraping.fetcher import Blocked, CarefulPageFetcher, FetchFailed, PageFetcher
+from scraping.onlinejobs import (
     RESULTS_PER_PAGE,
     ParseError,
     SearchResult,
@@ -25,7 +25,7 @@ from job_scout.onlinejobs import (
     parse_search_page,
     search_page_url,
 )
-from job_scout.storage import (
+from storage.models import (
     JobPost,
     ScrapeRun,
     StopReason,

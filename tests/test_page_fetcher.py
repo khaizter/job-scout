@@ -4,7 +4,7 @@ from itertools import pairwise
 
 import httpx
 
-from job_scout.fetcher import Blocked, FetchFailed, FetchResult, HttpxPageFetcher, Page
+from scraping.fetcher import Blocked, FetchFailed, FetchResult, HttpxPageFetcher, Page
 
 
 class FakeClock:

@@ -7,8 +7,8 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from job_scout.scrape_run import run_scrape
-from job_scout.storage import JobPost, ScrapeRun
+from scrape_run.run import run_scrape
+from storage.models import JobPost, ScrapeRun
 
 FIRST_SEARCH_PAGE = "https://www.onlinejobs.ph/jobseekers/jobsearch?jobkeyword=developer"
 PAST_THE_END = "https://www.onlinejobs.ph/jobseekers/jobsearch/30?jobkeyword=developer"

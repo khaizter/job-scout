@@ -12,10 +12,10 @@ from onlinejobs_pages import FakeJob, FakeResult, job_page, search_page
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from job_scout.__main__ import main
-from job_scout.fetcher import Blocked
-from job_scout.scrape_run import DRY_RUN_DIR
-from job_scout.storage import JobPost, ScrapeRun
+from scrape_run.command_line import main
+from scrape_run.run import DRY_RUN_DIR
+from scraping.fetcher import Blocked
+from storage.models import JobPost, ScrapeRun
 
 
 def _search_url(offset: int) -> str:
