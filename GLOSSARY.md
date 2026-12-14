@@ -28,6 +28,14 @@ _Avoid_: Test run, preview
 The user's own hand-written answer for one **Job Post**: its extraction fields plus whether they would apply. Written before seeing any model output.
 _Avoid_: Ground truth, annotation
 
+**Extraction**:
+One model's answer for one **Job Post**: the same fields as a **Label**, produced by a given model and prompt. A **Job Post** has at most one **Label** but can have many **Extractions**.
+_Avoid_: Prediction, output
+
+**Tool**:
+A named piece of software, programming language, framework or platform that a **Job Post** asks for, such as React, QuickBooks or Canva. Never a soft skill.
+_Avoid_: Skill, technology, tag
+
 **Eval Set**:
 A fixed, versioned collection of labeled **Job Posts** that model output is scored against.
 _Avoid_: Test set, dataset
