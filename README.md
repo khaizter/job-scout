@@ -59,7 +59,7 @@ Test folders mirror the source packages in `src/`, plus `scheduling/`:
 | Folder | Covers |
 | --- | --- |
 | `tests/scraping/` | the page fetcher, the structure check |
-| `tests/storage/` | the Postgres Store, the store contract, the migrated test database, backup |
+| `tests/storage/` | the Postgres Store, the store contract, the migrated test database, the `label` table, backup |
 | `tests/scrape_run/` | the Scrape Run, pagination, failures, the command line and dry run |
 | `tests/scheduling/` | the Task Scheduler definition and its wrapper in `scheduling/` (not a source package) |
 | `tests/support/` | shared helpers, not tests: the fake page fetcher, the mock db, the synthetic onlinejobs.ph pages |

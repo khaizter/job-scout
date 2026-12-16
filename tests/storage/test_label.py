@@ -17,13 +17,13 @@ from tests.support import REPO_ROOT
 STARTED = datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
 
 
-def _saved_job_post(session: Session, onlinejobs_id: int = 101) -> int:
+def _saved_job_post(session: Session) -> int:
     run = ScrapeRun(keyword="developer", started_at=STARTED)
     session.add(run)
     session.flush()
     post = JobPost(
-        onlinejobs_id=onlinejobs_id,
-        url=f"https://www.onlinejobs.ph/jobseekers/job/{onlinejobs_id}",
+        onlinejobs_id=101,
+        url="https://www.onlinejobs.ph/jobseekers/job/101",
         title="Senior React Developer",
         description_markdown="Build things.",
         scraped_at=STARTED,
@@ -181,6 +181,23 @@ def test_a_minimum_equal_to_its_maximum_is_accepted(session: Session, low: str, 
     assert session.scalars(select(Label)).one().job_post_id == job_post_id
 
 
+@pytest.mark.parametrize(
+    "column",
+    [
+        "years_experience_min",
+        "salary_min",
+        "salary_max",
+        "hours_per_week_min",
+        "hours_per_week_max",
+    ],
+)
+def test_a_negative_number_is_refused(session: Session, column: str) -> None:
+    job_post_id = _saved_job_post(session)
+
+    with pytest.raises(IntegrityError, match=f"label_{column}_check"):
+        _insert_label(session, job_post_id=job_post_id, **{column: -1})
+
+
 @pytest.mark.parametrize("currency", ["php", "PH", "PESO"])
 def test_a_currency_that_is_not_three_upper_case_letters_is_refused(
     session: Session, currency: str
@@ -202,6 +219,18 @@ def test_a_raw_sql_update_moves_updated_at_and_leaves_labeled_at(session: Sessio
     after = session.execute(text("SELECT labeled_at, updated_at FROM label")).one()
     assert after.labeled_at == before.labeled_at
     assert after.updated_at > before.updated_at
+
+
+def test_an_orm_update_refreshes_updated_at_on_the_loaded_label(session: Session) -> None:
+    job_post_id = _saved_job_post(session)
+    _insert_label(session, job_post_id=job_post_id)
+    label = session.scalars(select(Label)).one()
+    before = label.updated_at
+
+    label.notes = "revised"
+    session.flush()
+
+    assert label.updated_at > before
 
 
 def test_the_migration_downgrades_and_upgrades_cleanly(migrated_engine: Engine) -> None:
