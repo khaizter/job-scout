@@ -18,13 +18,12 @@ uv sync
    (Supabase dashboard, Connect, Session pooler; port 5432, user
    `postgres.<project-ref>`, driver prefix `postgresql+psycopg://`), and
    `BACKUP_DIR` to a cloud-synced folder.
-3. Run the migrations on local Postgres first, then on Supabase (see
-   [Migrations](#migrations)):
-   ```sh
-   docker compose up -d --wait db
-   DATABASE_URL=postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout uv run alembic upgrade head
-   DATABASE_URL='<Supabase session pooler URL>' uv run alembic upgrade head
-   ```
+3. On GitHub, create the Environment `production` with the secret
+   `DATABASE_URL` set to the same session pooler URL (see
+   [Migrate Supabase](#migrate-supabase)). Then run the **Check** workflow
+   by hand from the Actions tab: its **Migrate Supabase** job brings Supabase
+   to the newest migration. Every later merge to `main` does this by itself.
+   (Running the migrations by hand is the fallback, see [Migrations](#migrations).)
 4. Register the daily task (see [Daily schedule](#daily-schedule)).
 
 ### Recovering on a new PC
@@ -95,11 +94,11 @@ test folder with a fake model.
 
 `.github/workflows/check.yml` runs the checks listed in `scripts/check.py`, in the
 same order, on every pull request and every push to `main`, after installing uv,
-Python and the locked dependencies (`uv sync --locked`). Its single job, **Lint,
-types and tests**, runs on Ubuntu, with each check as its own step so a failure is
-easy to find in the log.
+Python and the locked dependencies (`uv sync --locked`). Its job **Lint, types
+and tests** runs on Ubuntu, with each check as its own step so a failure is easy
+to find in the log.
 
-It has read-only permissions and uses no secrets: tests use the Compose
+That job has read-only permissions and uses no secrets: tests use the Compose
 Postgres through the default `TEST_DATABASE_URL`, never Supabase, and never
 send requests to onlinejobs.ph (the live structure check stays a manual
 script). A newer push to a pull request cancels its older, still-running run.
@@ -107,6 +106,44 @@ script). A newer push to a pull request cancels its older, still-running run.
 Making the check required before merging is a repository setting, not part of
 the workflow: in the repository's branch protection (or ruleset) for `main`,
 require the status check **Lint, types and tests**.
+
+### Migrate Supabase
+
+The workflow's second job, **Migrate Supabase**, applies the migrations to
+Supabase (ADR 0004). It runs only after **Lint, types and tests** passes, on a
+push to `main` or a manual run of the workflow; on a pull request it is
+skipped. It runs `alembic current` (the Supabase revision before),
+`alembic upgrade head`, then `alembic current` again, so the log shows what
+changed. When Supabase is already at head it changes nothing. It never
+downgrades and touches nothing but the schema (no Scrape Run, no backup, no
+onlinejobs.ph). A failed migration turns the run on `main` red. A newer push
+never cancels a migration halfway, and two migrate runs never overlap.
+
+**Set it up once** (repository **Settings**, **Environments**):
+
+1. **New environment**, named `production`.
+2. Under **Environment secrets**, add `DATABASE_URL`: Supabase's **session
+   pooler** URL, in the same form as in `.env` (driver prefix
+   `postgresql+psycopg://`, port 5432, user `postgres.<project-ref>`). Not the
+   direct connection: that is IPv6-only, and GitHub's hosted runners are
+   IPv4-only.
+3. Optional protection: **Required reviewers** (add yourself, so each migrate
+   job waits for your approval), and **Deployment branches and tags** limited
+   to `main`. Supabase Free has no backups of its own (ADR 0003), so a bad
+   migration can't be undone; the daily dump in `BACKUP_DIR` is the backup.
+
+Only the migrate job names the `production` Environment, so pull request
+checks, and code from forks, can't read the secret.
+
+**Re-run it by hand** (for example after fixing the secret or a network
+problem): Actions tab, **Check**, **Run workflow** on `main`. The checks run
+first, then the migration. Re-running a failed run from its page works too.
+
+**Writing a migration:** it reaches Supabase as soon as it merges, while the
+daily Scrape Run still runs the code already deployed on the PC. So a
+migration must work with that code, for example: add a column as nullable (or
+with a default) before code writes it, and stop using a column before a later
+migration drops it.
 
 ## Run a Scrape Run
 
@@ -237,8 +274,8 @@ in `would_apply` (and `apply_reason`) in the same sitting.
 
 ### Add a Label
 
-The `label` table comes from migration `0002`. Run it on local Postgres first,
-then on Supabase by hand, as for `0001` (see [Migrations](#migrations)).
+The `label` table comes from migration `0002`, which the
+[Migrate Supabase](#migrate-supabase) job applies to Supabase.
 
 1. In the Supabase dashboard, open **Table Editor**, then `job_post`, and note the
    `id` of the Job Post you're labeling (not its onlinejobs ID).
@@ -258,4 +295,16 @@ Alembic reads `DATABASE_URL` from the environment (it does not read `.env` itsel
 uv run alembic upgrade head
 ```
 
-Try migrations on local Postgres before running them against Supabase.
+Try migrations on local Postgres first; the tests also migrate a fresh local
+Postgres to head on every pull request. Supabase is migrated by the
+[Migrate Supabase](#migrate-supabase) job after a merge to `main`.
+
+**Fallback, by hand** (if the job can't run, for example GitHub Actions is
+down): local Postgres first, then Supabase.
+
+```sh
+docker compose up -d --wait db
+DATABASE_URL=postgresql+psycopg://job_scout:job_scout@localhost:5432/job_scout uv run alembic upgrade head
+DATABASE_URL='<Supabase session pooler URL>' uv run alembic current
+DATABASE_URL='<Supabase session pooler URL>' uv run alembic upgrade head
+```
