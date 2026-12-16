@@ -1,20 +1,31 @@
-# Runs the same checks as `uv run scripts/check.py`, as separate steps so a
-# failure is easy to find. No secrets: tests use the Compose `db` Postgres
-# (local Postgres for development and tests, ADR 0003) and the fake page
-# fetcher, never onlinejobs.ph.
-# Making this check required on main is a repository setting (branch protection).
+# Two jobs:
+# - "Lint, types and tests" runs the same checks as `uv run scripts/check.py`,
+#   as separate steps so a failure is easy to find. No secrets: tests use the
+#   Compose `db` Postgres (local Postgres for development and tests, ADR 0003)
+#   and the fake page fetcher, never onlinejobs.ph. It is the required check.
+# - "Migrate Supabase" runs `alembic upgrade head` against Supabase after the
+#   checks pass, only on a push to main or a manual run on main. It is skipped
+#   on PRs, and it alone names the `production` Environment, whose
+#   DATABASE_URL secret is the Supabase session pooler URL (form: README,
+#   Migrate Supabase). No downgrade, no backup, no Scrape Run.
+# Making the check required on main, and required reviewers or a main-only rule
+# on the Environment, are repository settings.
 name: Check
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# PRs: one group per PR, newer pushes cancel older runs.
+# Push to main and manual runs: one group per run, so runs on main never cancel
+# each other (nor each other's migrate job).
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('check-pr-{0}', github.event.pull_request.number) || format('check-run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -47,3 +58,37 @@ jobs:
 
       - name: Pytest
         run: uv run --no-sync pytest
+
+  migrate:
+    name: Migrate Supabase
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    # One group for every migrate run, never cancelled: a migration is never
+    # cut off halfway, and two migrate runs never overlap.
+    concurrency:
+      group: migrate-supabase
+      cancel-in-progress: false
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Python (from .python-version)
+        run: uv python install
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked
+
+      - name: Supabase revision before
+        run: uv run --no-sync alembic current
+
+      - name: Upgrade Supabase to head
+        run: uv run --no-sync alembic upgrade head
+
+      - name: Supabase revision after
+        run: uv run --no-sync alembic current
