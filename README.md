@@ -59,7 +59,7 @@ Test folders mirror the source packages in `src/`, plus `scheduling/`:
 | Folder | Covers |
 | --- | --- |
 | `tests/scraping/` | the page fetcher, the structure check |
-| `tests/storage/` | the Postgres Store, the store contract, the migrated test database, backup |
+| `tests/storage/` | the Postgres Store, the store contract, the migrated test database, the `label` table, backup |
 | `tests/scrape_run/` | the Scrape Run, pagination, failures, the command line and dry run |
 | `tests/scheduling/` | the Task Scheduler definition and its wrapper in `scheduling/` (not a source package) |
 | `tests/support/` | shared helpers, not tests: the fake page fetcher, the mock db, the synthetic onlinejobs.ph pages |
@@ -213,6 +213,42 @@ uv run scripts/check_live_structure.py --keyword developer
 It fetches one real search page and the job page of its first result (two requests,
 5+ seconds apart, logged out), prints each field and whether it was found, and exits
 1 if any is missing. It writes nothing to the database and saves no page content.
+
+## Labeling
+
+A **Label** is your own answer for one Job Post, written by hand into the
+`label` table (one row per Job Post) to build the Eval Set. The database refuses
+values outside the agreed lists, a second Label for the same Job Post, and a
+minimum above its maximum (salary or hours).
+
+### Labeling rules
+
+- Label only what the post states. Obvious wording counts ("Sr. Developer" →
+  `senior`). Anything not stated stays NULL.
+- Tools are lowercased product names (`react`, not `react.js`), never soft skills.
+- A post with several roles is labeled for its main role. The others go in `notes`.
+- A vague time zone ("US hours") stays NULL, with a line in `notes`.
+- Labels are written before seeing any model output.
+
+Salary: a fixed amount goes in both `salary_min` and `salary_max`; an open-ended
+one ("₱30k+") in `salary_min` only. `salary_currency` is a three-letter code
+(`PHP`, `USD`) and `client_timezone` a standard name (`America/New_York`). Fill
+in `would_apply` (and `apply_reason`) in the same sitting.
+
+### Add a Label
+
+The `label` table comes from migration `0002`. Run it on local Postgres first,
+then on Supabase by hand, as for `0001` (see [Migrations](#migrations)).
+
+1. In the Supabase dashboard, open **Table Editor**, then `job_post`, and note the
+   `id` of the Job Post you're labeling (not its onlinejobs ID).
+2. Open `label`, **Insert**, **Insert row**, and set `job_post_id` to that `id`.
+3. Fill in the fields the post states and leave the rest NULL. For
+   `tools_required`, `tools_nice_to_have` and `application_steps`, enter an array
+   such as `["react", "typescript"]`; leave them as `[]` when the post lists none.
+   Leave `id`, `labeled_at` and `updated_at` empty: they fill themselves, and
+   `updated_at` moves on every later edit.
+4. **Save**. A value outside its list is refused at once; fix it and save again.
 
 ## Migrations
 

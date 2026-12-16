@@ -50,6 +50,6 @@ def migrated_engine() -> Iterator[Engine]:
 def session(migrated_engine: Engine) -> Iterator[Session]:
     """A session on an empty, migrated test database."""
     with migrated_engine.begin() as connection:
-        connection.execute(text("TRUNCATE job_post, scrape_run RESTART IDENTITY CASCADE"))
+        connection.execute(text("TRUNCATE label, job_post, scrape_run RESTART IDENTITY CASCADE"))
     with Session(migrated_engine) as session:
         yield session
