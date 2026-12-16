@@ -6,8 +6,8 @@
 # - "Migrate Supabase" runs `alembic upgrade head` against Supabase after the
 #   checks pass, only on a push to main or a manual run on main. It is skipped
 #   on PRs, and it alone names the `production` Environment, whose
-#   DATABASE_URL secret is the Supabase session pooler URL
-#   (postgresql+psycopg://..., port 5432). No downgrade, no backup, no Scrape Run.
+#   DATABASE_URL secret is the Supabase session pooler URL (form: README,
+#   Migrate Supabase). No downgrade, no backup, no Scrape Run.
 # Making the check required on main, and required reviewers or a main-only rule
 # on the Environment, are repository settings.
 name: Check

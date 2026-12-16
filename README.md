@@ -14,10 +14,9 @@ uv sync
 ### First-time setup (production)
 
 1. Clone the repo and `cp .env.example .env`.
-2. In `.env`, set `DATABASE_URL` to Supabase's **session pooler** URL
-   (Supabase dashboard, Connect, Session pooler; port 5432, user
-   `postgres.<project-ref>`, driver prefix `postgresql+psycopg://`), and
-   `BACKUP_DIR` to a cloud-synced folder.
+2. In `.env`, set `DATABASE_URL` to Supabase's **session pooler** URL (where
+   to find it and its exact form: [Migrate Supabase](#migrate-supabase), set-up
+   step 2), and `BACKUP_DIR` to a cloud-synced folder.
 3. On GitHub, create the Environment `production` with the secret
    `DATABASE_URL` set to the same session pooler URL (see
    [Migrate Supabase](#migrate-supabase)). Then run the **Check** workflow
@@ -93,12 +92,15 @@ test folder with a fake model.
 ## CI (GitHub Actions)
 
 `.github/workflows/check.yml` runs the checks listed in `scripts/check.py`, in the
-same order, on every pull request and every push to `main`, after installing uv,
+same order, on every pull request, every push to `main` and every manual run
+(**Run workflow** in the Actions tab, `workflow_dispatch`), after installing uv,
 Python and the locked dependencies (`uv sync --locked`). Its job **Lint, types
 and tests** runs on Ubuntu, with each check as its own step so a failure is easy
-to find in the log.
+to find in the log. A manual run from a branch other than `main` runs these
+checks but skips **Migrate Supabase**.
 
-That job has read-only permissions and uses no secrets: tests use the Compose
+The workflow's permissions are read-only (`contents: read`, shared by both
+jobs). **Lint, types and tests** uses no secrets: tests use the Compose
 Postgres through the default `TEST_DATABASE_URL`, never Supabase, and never
 send requests to onlinejobs.ph (the live structure check stays a manual
 script). A newer push to a pull request cancels its older, still-running run.
@@ -119,21 +121,31 @@ downgrades and touches nothing but the schema (no Scrape Run, no backup, no
 onlinejobs.ph). A failed migration turns the run on `main` red. A newer push
 never cancels a migration halfway, and two migrate runs never overlap.
 
+A migrate job that is still queued can be superseded, though: GitHub keeps
+only one pending job per concurrency group, so when a newer run's migrate job
+joins the queue, the older pending one is cancelled (including one waiting
+for reviewer approval). The newer run still upgrades Supabase to head, so a
+cancelled **Migrate Supabase** is not a failure.
+
 **Set it up once** (repository **Settings**, **Environments**):
 
 1. **New environment**, named `production`.
 2. Under **Environment secrets**, add `DATABASE_URL`: Supabase's **session
-   pooler** URL, in the same form as in `.env` (driver prefix
-   `postgresql+psycopg://`, port 5432, user `postgres.<project-ref>`). Not the
-   direct connection: that is IPv6-only, and GitHub's hosted runners are
-   IPv4-only.
-3. Optional protection: **Required reviewers** (add yourself, so each migrate
-   job waits for your approval), and **Deployment branches and tags** limited
-   to `main`. Supabase Free has no backups of its own (ADR 0003), so a bad
-   migration can't be undone; the daily dump in `BACKUP_DIR` is the backup.
+   pooler** URL (Supabase dashboard, **Connect**, **Session pooler**), the same
+   value as in `.env`: driver prefix `postgresql+psycopg://`, port 5432, user
+   `postgres.<project-ref>`. Not the direct connection: that is IPv6-only, and
+   GitHub's hosted runners are IPv4-only.
+3. Recommended protection: **Deployment branches and tags** limited to `main`
+   (see below), and optionally **Required reviewers** (add yourself, so each
+   migrate job waits for your approval). Supabase Free has no backups of its
+   own (ADR 0003), so a bad migration can't be undone; the daily dump in
+   `BACKUP_DIR` is the backup.
 
-Only the migrate job names the `production` Environment, so pull request
-checks, and code from forks, can't read the secret.
+Only the migrate job names the `production` Environment, and pull requests
+from forks never get secrets. But a pull request from a branch of this
+repository could edit the workflow so another job names the Environment; only
+limiting the Environment's deployments to `main` (step 3, a repository
+setting) stops that.
 
 **Re-run it by hand** (for example after fixing the secret or a network
 problem): Actions tab, **Check**, **Run workflow** on `main`. The checks run
