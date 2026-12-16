@@ -19,9 +19,13 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-def _one_of(column: str, values: Sequence[str]) -> sa.CheckConstraint:
+def _allowed_values_check(column: str, values: Sequence[str]) -> sa.CheckConstraint:
     allowed = ", ".join(f"'{value}'" for value in values)
     return sa.CheckConstraint(f"{column} IN ({allowed})", name=f"label_{column}_check")
+
+
+def _non_negative_check(column: str) -> sa.CheckConstraint:
+    return sa.CheckConstraint(f"{column} >= 0", name=f"label_{column}_check")
 
 
 def _text_array(name: str) -> sa.Column[list[str]]:
@@ -76,8 +80,8 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
-        _one_of("employment_type", ["full_time", "part_time", "gig"]),
-        _one_of(
+        _allowed_values_check("employment_type", ["full_time", "part_time", "gig"]),
+        _allowed_values_check(
             "role_category",
             [
                 "software_dev",
@@ -94,28 +98,26 @@ def upgrade() -> None:
                 "other",
             ],
         ),
-        _one_of("seniority", ["junior", "mid", "senior", "lead"]),
-        _one_of("salary_period", ["hour", "day", "week", "month", "project"]),
-        _one_of("shift", ["day", "night", "flexible"]),
+        _allowed_values_check("seniority", ["junior", "mid", "senior", "lead"]),
+        _allowed_values_check("salary_period", ["hour", "day", "week", "month", "project"]),
+        _allowed_values_check("shift", ["day", "night", "flexible"]),
         sa.CheckConstraint(
             "salary_currency ~ '^[A-Z]{3}$'",
             name="label_salary_currency_check",
         ),
-        sa.CheckConstraint(
-            "years_experience_min >= 0",
-            name="label_years_experience_min_check",
-        ),
-        sa.CheckConstraint(
-            "salary_min >= 0 AND salary_max >= 0",
-            name="label_salary_non_negative_check",
+        *(
+            _non_negative_check(column)
+            for column in [
+                "years_experience_min",
+                "salary_min",
+                "salary_max",
+                "hours_per_week_min",
+                "hours_per_week_max",
+            ]
         ),
         sa.CheckConstraint(
             "salary_min <= salary_max",
             name="label_salary_range_check",
-        ),
-        sa.CheckConstraint(
-            "hours_per_week_min >= 0 AND hours_per_week_max >= 0",
-            name="label_hours_per_week_non_negative_check",
         ),
         sa.CheckConstraint(
             "hours_per_week_min <= hours_per_week_max",
